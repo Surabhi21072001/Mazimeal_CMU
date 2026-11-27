@@ -11,6 +11,19 @@ Nothing in the browser decides either one. The admin screen asks
 `GET /api/admin/me` and lays itself out from the answer, so a browser that
 claims to be a reviewer gets a reviewer-looking page and a 403 on each action.
 
+## What a reviewer sees that an ordinary account does not
+
+The example household — Maya and Jeff, with the illustrative recommendation
+scores — is a **showcase**, so the recommendations screen shows it to a
+reviewer and to a signed-out visitor, and never to an ordinary signed-in
+account. That account sees its own profile and its own daily targets instead,
+and the screen says plainly that no ranked meal is computed for it yet, rather
+than printing someone else's lunch under their name.
+
+The same `GET /api/admin/me` decides it. While that request is in flight the
+screen shows neither view, because showing the example for a moment would
+flash a stranger's name.
+
 ## Making someone a reviewer
 
 Open **#/admin → Reviewers**, type their email, and that is all. It writes a

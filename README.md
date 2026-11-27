@@ -77,7 +77,7 @@ refuses anything else so a test run cannot truncate the shared one.
 
 | URL | What it is |
 |---|---|
-| `/` | The recommendations — one meal for one member, ranked by the nutrient they still need |
+| `/` | The recommendations. A reviewer and a signed-out visitor get the example household; an ordinary signed-in account gets its own profile and targets. See [docs/accounts.md](docs/accounts.md) |
 | `#/recipes` | The seed recipes, as an index |
 | `#/cook/<recipe_id>` | The recipe: ingredients, nutrition, steps, and the rules that apply |
 | `#/review` | Reviewer screen: approve, edit or reject the generated text per recipe |

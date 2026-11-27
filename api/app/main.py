@@ -172,12 +172,21 @@ def health():
     }
 
 
+# `source` is what every badge on screen reads, so a repository that knows its
+# answer came from a fixture has the last word on it. The supabase repository
+# says "fixture" for the household and the recommendations, because those two
+# are the parts it cannot answer yet - and stamping repo.name over that said
+# "Live database" on a screen showing the sample household.
+def _with_source(data: dict) -> dict:
+    return {"source": repo.name, **data}
+
+
 @app.get("/api/household")
 def household():
     data = repo.household()
     if not data:
         raise HTTPException(status_code=404, detail={"error": "household_not_found"})
-    return {**data, "source": repo.name}
+    return _with_source(data)
 
 
 @app.get("/api/recommendations")
@@ -191,7 +200,7 @@ def recommendations(
     if not data:
         raise HTTPException(status_code=404, detail={"error": "no_recommendations"})
     results = data.get("results", [])[:limit]
-    return {**data, "results": results, "source": repo.name}
+    return {**_with_source(data), "results": results}
 
 
 @app.get("/api/seed-recipes")
@@ -210,7 +219,7 @@ def recipe(recipe_id: str):
     data = repo.recipe(recipe_id)
     if not data:
         raise HTTPException(status_code=404, detail={"error": "recipe_not_found", "recipe_id": recipe_id})
-    return {**data, "source": repo.name}
+    return _with_source(data)
 
 
 def _suggestions_payload(
