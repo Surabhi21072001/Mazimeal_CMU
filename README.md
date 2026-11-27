@@ -85,6 +85,11 @@ refuses anything else so a test run cannot truncate the shared one.
 | `#/admin` | The rules table, the code vocabulary, and the queue that changes them |
 | `#/classic` | The original team's app shell, which still owns signing up |
 
+Every screen above carries the same bar at the top — the five screens, the
+source badge, and the account button — so none of them is a dead end and none
+has to be reached by typing its hash. `#/classic` is the exception: it has its
+own navigation, so it gets one link back instead of the bar.
+
 ## Load the schema from scratch
 
 ```bash

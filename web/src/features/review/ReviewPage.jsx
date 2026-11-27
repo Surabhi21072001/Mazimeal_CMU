@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import AccountMenu from "../../shared/components/AccountMenu";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import { getRecipe, RECIPE_FIXTURES } from "../../shared/services/api/client";
 import {
   getReviewRecord,
@@ -38,7 +39,7 @@ const FIXED_BY_RULE = {
   },
 };
 
-const RESPONSIVE = `
+const RESPONSIVE = NAV_RESPONSIVE + `
 .rev-wrap { max-width: 980px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
 .rev-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .rev-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -524,7 +525,13 @@ export default function ReviewPage({ onNavigate }) {
 
   if (blocked) {
     return (
-      <div style={{ minHeight: "100vh", background: C.bg, display: "grid", placeItems: "center", padding: 20 }}>
+      <div style={{ minHeight: "100vh", background: C.bg }}>
+        <style>{RESPONSIVE}</style>
+        {/* The bar belongs here too. This screen turns people away - signed
+            out, or signed in and not a reviewer - and without it that was a
+            dead end with nothing to click. */}
+        <TopNav onNavigate={onNavigate} />
+        <div style={{ display: "grid", placeItems: "center", padding: "48px 20px" }}>
         <Card style={{ maxWidth: 460, display: "grid", gap: 12, textAlign: "center" }}>
           {blocked === "loading" ? (
             <p style={{ margin: 0, fontSize: 14, color: C.subtext }}>Checking your account…</p>
@@ -545,6 +552,7 @@ export default function ReviewPage({ onNavigate }) {
             </p>
           )}
         </Card>
+        </div>
       </div>
     );
   }
@@ -555,34 +563,10 @@ export default function ReviewPage({ onNavigate }) {
     <div style={{ minHeight: "100vh", background: C.bg, paddingBottom: 48 }}>
       <style>{RESPONSIVE}</style>
 
-      <header
-        style={{
-          background: C.surface,
-          borderBottom: `1px solid ${C.border}`,
-          padding: "12px 20px",
-          display: "flex",
-          alignItems: "center",
-          gap: 16,
-          flexWrap: "wrap",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => onNavigate("#/recommend")}
-          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", display: "grid", justifyItems: "start" }}
-        >
-          <span style={{ fontFamily: "Fraunces, serif", fontSize: 18, fontWeight: 700, color: C.accent }}>
-            MaziMeal
-          </span>
-          <span style={{ fontSize: 10.5, color: C.muted }}>← Review</span>
-        </button>
-        <span style={{ flex: 1 }} />
-        <AccountMenu onNavigate={onNavigate} />
-        {/* The other half of reviewing: whether the numbers on the recipe can
-            be right at all. Its own screen because it has its own queue - all
-            fifty recipes, ordered by how far the two energy figures are apart
-            - rather than one recipe at a time. */}
-        <Button onClick={() => onNavigate("#/review/nutrition")}>Review nutrition</Button>
+      {/* "Review nutrition" used to be a button here; it is a tab in the bar
+          now, next to this screen, which is where the other half of reviewing
+          belongs. */}
+      <TopNav onNavigate={onNavigate}>
         <Chip
           color={C.accent}
           bg={C.accentLight}
@@ -590,7 +574,7 @@ export default function ReviewPage({ onNavigate }) {
         >
           {account.email} · reviewer
         </Chip>
-      </header>
+      </TopNav>
 
       <main className="rev-wrap">
         {/* There is no "delete all" here any more. It used to clear this

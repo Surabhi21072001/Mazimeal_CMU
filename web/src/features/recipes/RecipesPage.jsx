@@ -11,7 +11,7 @@
 // screen's job.
 import { useEffect, useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
-import AccountMenu from "../../shared/components/AccountMenu";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import { getSeedRecipes } from "../../shared/services/api/client";
 import { Card, Chip, SourceBadge } from "../cook/bits";
 import { matches } from "./search";
@@ -153,6 +153,11 @@ export default function RecipesPage({ onNavigate }) {
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg, color: C.text }}>
+      <style>{NAV_RESPONSIVE}</style>
+      <TopNav onNavigate={onNavigate}>
+        <SourceBadge payload={payload} />
+      </TopNav>
+
       <style>{`
         .recipes-wrap { max-width: 1100px; margin: 0 auto; padding: 20px 16px 56px; }
         .recipes-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
@@ -160,41 +165,9 @@ export default function RecipesPage({ onNavigate }) {
       `}</style>
 
       <div className="recipes-wrap">
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            gap: 12,
-            flexWrap: "wrap",
-            marginBottom: 6,
-          }}
-        >
-          <div style={{ display: "grid", gap: 4 }}>
-            <button
-              type="button"
-              onClick={() => onNavigate("#/recommend")}
-              style={{
-                background: "none",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-                fontSize: 10.5,
-                color: C.muted,
-                textAlign: "left",
-              }}
-            >
-              ← Recommendations
-            </button>
-            <h1 style={{ margin: 0, fontFamily: "Fraunces, serif", fontSize: 24, color: C.accentDark }}>
-              Seed recipes
-            </h1>
-          </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <SourceBadge payload={payload} />
-            <AccountMenu onNavigate={onNavigate} />
-          </div>
-        </div>
+        <h1 style={{ margin: "0 0 6px", fontFamily: "Fraunces, serif", fontSize: 24, color: C.accentDark }}>
+          Seed recipes
+        </h1>
 
         {payload || error ? (
           <p style={{ margin: "0 0 16px", fontSize: 12, color: C.subtext, maxWidth: 620, lineHeight: 1.55 }}>

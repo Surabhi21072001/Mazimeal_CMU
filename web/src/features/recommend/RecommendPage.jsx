@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { getHousehold, getRecommendations } from "../../shared/services/api/client";
 import WakingNotice from "../../shared/components/WakingNotice";
-import AccountMenu from "../../shared/components/AccountMenu";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import ProfileStrip from "../../shared/components/ProfileStrip";
 import { Card, Chip, SourceBadge, SourceTag } from "../cook/bits";
 import { listNames, nutrientPhrase, round } from "../cook/focusNutrient";
 
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 
-const RESPONSIVE = `
+const RESPONSIVE = NAV_RESPONSIVE + `
 .rec-cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .rec-targets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .rec-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -248,26 +248,9 @@ export default function RecommendPage({ onNavigate }) {
     <div style={{ minHeight: "100vh", background: C.bg, paddingBottom: 48 }}>
       <style>{RESPONSIVE}</style>
 
-      <header
-        style={{
-          background: C.surface,
-          borderBottom: `1px solid ${C.border}`,
-          padding: "12px 20px",
-          display: "flex",
-          alignItems: "center",
-          gap: 16,
-          flexWrap: "wrap",
-        }}
-      >
-        <div style={{ display: "grid", flex: 1 }}>
-          <span style={{ fontFamily: "Fraunces, serif", fontSize: 18, fontWeight: 700, color: C.accent }}>
-            MaziMeal
-          </span>
-          <span style={{ fontSize: 10.5, color: C.muted }}>One meal at a time</span>
-        </div>
+      <TopNav onNavigate={onNavigate}>
         <SourceBadge payload={payload} />
-        <AccountMenu onNavigate={onNavigate} />
-      </header>
+      </TopNav>
 
       <main style={{ maxWidth: 1180, margin: "0 auto", padding: "20px", display: "grid", gap: 18 }}>
         {/* Whose numbers these are. The selectors below still choose a

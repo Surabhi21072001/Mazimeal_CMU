@@ -10,6 +10,43 @@ const RecipesPage = lazy(() => import("../features/recipes/RecipesPage.jsx"));
 const AdminPage = lazy(() => import("../features/admin/AdminPage.jsx"));
 const NutritionReview = lazy(() => import("../features/review/NutritionReview.jsx"));
 
+// The template has its own navigation and no link back to our screens, so
+// anyone who followed the sign-up link - or an old bookmark - was stuck in it
+// with only the address bar to get out. The navigation bar itself does not
+// belong over a signup flow, where a row of reviewer tabs would be its own
+// kind of confusing, so this is one link and nothing else.
+function ClassicShell({ children }) {
+  return (
+    <>
+      {children}
+      <button
+        type="button"
+        onClick={() => {
+          window.location.hash = "#/recommend";
+        }}
+        style={{
+          position: "fixed",
+          left: 16,
+          bottom: 16,
+          zIndex: 9999,
+          padding: "8px 14px",
+          borderRadius: 999,
+          border: "1px solid #DDD2BF",
+          background: "#FFFDF8",
+          color: "#2F6A4F",
+          fontSize: 12.5,
+          fontWeight: 700,
+          fontFamily: "Plus Jakarta Sans, sans-serif",
+          cursor: "pointer",
+          boxShadow: "0 6px 18px rgba(0,0,0,0.12)",
+        }}
+      >
+        ← Back to MaziMeal
+      </button>
+    </>
+  );
+}
+
 function Loading() {
   return (
     <div
@@ -96,7 +133,9 @@ export default function App() {
           onNavigate={navigate}
         />
       ) : hash.startsWith("#/classic") || confirming ? (
-        <SynergiaLightApp />
+        <ClassicShell>
+          <SynergiaLightApp />
+        </ClassicShell>
       ) : (
         <RecommendPage onNavigate={navigate} />
       )}

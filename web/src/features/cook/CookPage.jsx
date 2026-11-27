@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { getHousehold, getRecipe, getSeedRecipes, getSuggestions } from "../../shared/services/api/client";
-import { isAdmin } from "../../shared/services/auth/session";
 import { getCurrentReviewVersion } from "../../shared/services/api/contentReview";
 import { applyReview } from "../review/reviewStore";
 import AiPanel from "./AiPanel";
@@ -15,10 +14,10 @@ import WakingNotice from "../../shared/components/WakingNotice";
 import { Card, Chip, RuleChip, SourceBadge, SourceLink } from "./bits";
 import { pickFocusNutrient } from "./focusNutrient";
 import { headlineKicker, pickHeadlineRule, statusOf } from "./ruleStatus";
-import AccountMenu from "../../shared/components/AccountMenu";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import ProfileStrip from "../../shared/components/ProfileStrip";
 
-const RESPONSIVE = `
+const RESPONSIVE = NAV_RESPONSIVE + `
 .cook-grid { display: grid; gap: 18px; grid-template-columns: minmax(0, 320px) minmax(0, 1fr) minmax(0, 330px); align-items: start; }
 .cook-hero { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); align-items: stretch; }
 .rule-row > summary::-webkit-details-marker { display: none; }
@@ -279,71 +278,19 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
     <div style={{ minHeight: "100vh", background: C.bg, paddingBottom: 40 }}>
       <style>{RESPONSIVE}</style>
 
-      <header
-        style={{
-          background: C.surface,
-          borderBottom: `1px solid ${C.border}`,
-          padding: "12px 20px",
-          display: "flex",
-          alignItems: "center",
-          gap: 16,
-          flexWrap: "wrap",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => onNavigate("#/recommend")}
-          title="Back to the recommendations"
-          style={{
-            display: "grid",
-            justifyItems: "start",
-            border: "none",
-            background: "transparent",
-            padding: 0,
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <span style={{ fontFamily: "Fraunces, serif", fontSize: 18, fontWeight: 700, color: C.accent }}>
-            MaziMeal
-          </span>
-          <span style={{ fontSize: 10.5, color: C.muted }}>← Cook mode</span>
-        </button>
-
+      {/* Cook mode is reached from a recipe rather than from the bar, so the
+          subtitle says where you are and the Recipes tab stays marked. The
+          picker rides along because switching recipe is the thing you do most
+          on this screen; Review moved into the bar. */}
+      <TopNav onNavigate={onNavigate} subtitle="Cook mode">
         <RecipePicker
           items={seed}
           currentId={recipe.recipe_id}
           onPick={(id) => onNavigate(`#/cook/${id}`)}
           onBrowseAll={() => onNavigate("#/recipes")}
         />
-
-        {/* Everything after this sits against the right edge, the same as
-            on every other screen. Without it the badge and the account
-            drifted inward with the picker's width. */}
-        <span style={{ flex: 1 }} />
-
-        {isAdmin() ? (
-          <button
-            type="button"
-            onClick={() => onNavigate(`#/review`)}
-            title="Review the AI text for this recipe"
-            style={{
-              border: `1px solid ${C.border}`,
-              background: C.white,
-              color: C.subtext,
-              borderRadius: 8,
-              padding: "6px 11px",
-              fontSize: 11.5,
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Review
-          </button>
-        ) : null}
         <SourceBadge payload={recipe} />
-        <AccountMenu onNavigate={onNavigate} />
-      </header>
+      </TopNav>
 
       <main style={{ maxWidth: 1320, margin: "0 auto", padding: "18px 20px", display: "grid", gap: 18 }}>
         <div className="cook-hero">

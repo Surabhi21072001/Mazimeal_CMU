@@ -21,7 +21,7 @@ import { C } from "../../shared/theme/colors";
 import { getSession } from "../../shared/services/auth/authStore";
 import { nutritionQueue, recordNutritionVerdict } from "../../shared/services/api/review";
 import { Card, Chip } from "../cook/bits";
-import AccountMenu from "../../shared/components/AccountMenu";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 
 const VERDICTS = [
   {
@@ -262,35 +262,14 @@ export default function NutritionReview({ onNavigate }) {
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg, paddingBottom: 48 }}>
-      <header
-        style={{
-          background: C.surface,
-          borderBottom: `1px solid ${C.border}`,
-          padding: "12px 20px",
-          display: "flex",
-          alignItems: "center",
-          gap: 14,
-          flexWrap: "wrap",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => onNavigate("#/review")}
-          style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", display: "grid", justifyItems: "start" }}
-        >
-          <span style={{ fontFamily: "Fraunces, serif", fontSize: 18, fontWeight: 700, color: C.accent }}>
-            MaziMeal
-          </span>
-          <span style={{ fontSize: 10.5, color: C.muted }}>← Review the text instead</span>
-        </button>
-        <span style={{ flex: 1 }} />
+      <style>{NAV_RESPONSIVE}</style>
+      <TopNav onNavigate={onNavigate}>
         {!signedIn ? (
           <Chip color={C.gold} bg={C.goldLight} title="Recording a verdict needs a signed-in account">
             read-only until you sign in
           </Chip>
         ) : null}
-        <AccountMenu onNavigate={onNavigate} />
-      </header>
+      </TopNav>
 
       <main style={{ maxWidth: 980, margin: "0 auto", padding: 20, display: "grid", gap: 16 }}>
         <Card style={{ display: "grid", gap: 10 }}>

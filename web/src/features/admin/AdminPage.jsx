@@ -20,33 +20,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { hasSupabaseEnv } from "../../shared/services/supabase/client";
-import { getSession, signIn, signOut } from "../../shared/services/auth/authStore";
+import { getSession, onAuthChange } from "../../shared/services/auth/authStore";
 import { ruleSummary, whoAmI } from "../../shared/services/api/admin";
-import { Button, Card, Chip, Field, Notice, TextInput } from "./bits";
+import { Button, Card, Chip, Notice } from "./bits";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import NewRuleForm from "./NewRuleForm";
 import PeoplePanel from "./PeoplePanel";
 import RequestQueue from "./RequestQueue";
 import RulePanel from "./RulePanel";
 
-function SignIn({ onSignedIn }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    const { error: failure } = await signIn({ email, password });
-    setBusy(false);
-    if (failure) {
-      setError(failure.message);
-      return;
-    }
-    onSignedIn();
-  };
-
+// Reading is open; proposing and approving are not. This says so without
+// being a second sign-in form - the one in the bar is the only one now.
+function SignInHint() {
   if (!hasSupabaseEnv) {
     return (
       <Notice kind="error">
@@ -55,34 +40,13 @@ function SignIn({ onSignedIn }) {
       </Notice>
     );
   }
-
   return (
-    <Card style={{ display: "grid", gap: 12, maxWidth: 360 }}>
-      <span style={{ fontSize: 12, fontWeight: 700, color: C.subtext, letterSpacing: 0.3 }}>
-        SIGN IN TO PROPOSE OR APPROVE
-      </span>
-      <form onSubmit={submit} style={{ display: "grid", gap: 10 }}>
-        <Field label="Email">
-          <TextInput value={email} onChange={setEmail} type="email" autoComplete="username" />
-        </Field>
-        <Field label="Password">
-          <TextInput
-            value={password}
-            onChange={setPassword}
-            type="password"
-            autoComplete="current-password"
-          />
-        </Field>
-        {error ? <Notice kind="error">{error}</Notice> : null}
-        <Button type="submit" tone="primary" disabled={busy || !email || !password}>
-          {busy ? "Signing in…" : "Sign in"}
-        </Button>
-      </form>
-      <span style={{ fontSize: 11, color: C.muted, lineHeight: 1.6 }}>
-        The same account as the main app. Accounts are per Supabase project; this one reads the
-        project this build is configured with.
-      </span>
-    </Card>
+    <Notice>
+      The rules and the code vocabulary read without an account. Proposing a change needs you
+      signed in, and approving one needs a reviewer — use <strong>Sign in</strong> at the top
+      right. Accounts are per Supabase project; this one reads the project this build is
+      configured with.
+    </Notice>
   );
 }
 
@@ -169,6 +133,12 @@ export default function AdminPage({ onNavigate }) {
 
   useEffect(identify, [identify]);
 
+  // The account button in the bar can sign in and out from any screen, and
+  // this page's idea of who is calling comes from our own API rather than
+  // from the session. Without this it would still show the old caller - or
+  // none - until a reload.
+  useEffect(() => onAuthChange(() => identify()), [identify]);
+
   useEffect(() => {
     let live = true;
     ruleSummary()
@@ -195,6 +165,8 @@ export default function AdminPage({ onNavigate }) {
     <div
       style={{ minHeight: "100vh", background: C.bg, fontFamily: "Plus Jakarta Sans, sans-serif" }}
     >
+      <style>{NAV_RESPONSIVE}</style>
+      <TopNav onNavigate={onNavigate} />
       <div
         style={{
           maxWidth: 1180,
@@ -230,17 +202,8 @@ export default function AdminPage({ onNavigate }) {
             </Chip>
           ) : null}
           <span style={{ flex: 1 }} />
-          <Button onClick={() => onNavigate("#/review/nutrition")}>Nutrition review</Button>
-          <Button onClick={() => onNavigate("#/recipes")}>Recipes</Button>
           {caller ? (
-            <Button
-              onClick={async () => {
-                await signOut();
-                setCaller(null);
-              }}
-            >
-              Sign out {caller.email}
-            </Button>
+            <span style={{ fontSize: 11.5, color: C.muted }}>{caller.email}</span>
           ) : null}
         </header>
 
@@ -249,7 +212,7 @@ export default function AdminPage({ onNavigate }) {
         ) : null}
         <Health summary={summary} />
 
-        {checked && !caller ? <SignIn onSignedIn={identify} /> : null}
+        {checked && !caller ? <SignInHint /> : null}
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {tabs
