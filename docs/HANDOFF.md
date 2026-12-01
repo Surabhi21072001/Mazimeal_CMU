@@ -180,7 +180,7 @@ screen at `#/review/enhancements`.
 
 **Not having a key is a supported state, not a broken one.** With
 `GPT_OSS_120B_API_KEY` unset the run button disables itself and says why, every
-rewrite already stored still shows on the cook screen, and a reviewer can still
+rewrite a reviewer already approved still shows on the cook screen, and a reviewer can still
 upload a JSON file somebody else produced. So this is not on the critical path:
 whoever inherits this does not need a model account to have a working site, and
 can add one later without touching code.

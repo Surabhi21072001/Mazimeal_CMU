@@ -106,7 +106,7 @@ from the original and the changes they ticked. A rule in `rule_ids` but not in
 
 | | Endpoint | Auth | Input | Returns |
 |---|---|---|---|---|
-| | `GET /api/recipes/{recipe_id}/enhancement` | open | — | The one approved rewrite, or `null`. **Trimmed**: no email addresses, no unapproved proposal, no governance reports — this route needs no account, and the full record names who uploaded and who approved |
+| | `GET /api/recipes/{recipe_id}/enhancement` | open | — | The one approved rewrite, or `null`. **Trimmed**: no email addresses, no unapproved proposal, no governance reports — this route needs no account, and the full record names who uploaded and who approved. Read by the cook screen, which shows the approved changes before and after with the rules behind them |
 | 🍽 | `GET /api/review/enhancements` | reviewer | — | `{pending[], reviewer}` — everything still undecided, oldest first |
 | 🍽 | `GET /api/review/enhancements/capability` | reviewer | `?recipe_id=` | Whether a run is possible and why not, what a press costs (~130s, ~25k tokens), what this recipe has already been rewritten by, and the two unattended options with the reason they are off |
 | 🍽 | `POST /api/review/enhancements/{recipe_id}` | reviewer | the pipeline's JSON file | `{enhancement, uploaded_by}`. Verified against this recipe's own rows first: every original line must survive or be named as the text a change replaced, every `text_after` must really be in the rewrite, every `text_before` must really have been in ours, every cited rule must exist. A refusal lists **every** problem, because whoever uploads a file did not write it |

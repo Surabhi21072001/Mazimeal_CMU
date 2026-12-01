@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { getHousehold, getRecipe, getSeedRecipes, getSuggestions } from "../../shared/services/api/client";
 import { getCurrentReviewVersion } from "../../shared/services/api/contentReview";
+import { appliedEnhancement } from "../../shared/services/api/enhancements";
 import { applyReview } from "../review/reviewStore";
 import AiPanel from "./AiPanel";
 import IngredientsPanel from "./IngredientsPanel";
 import NutrientHeadline from "./NutrientHeadline";
 import DataTrace from "./DataTrace";
+import AdjustedRecipe from "./AdjustedRecipe";
 import NutritionPanel from "./NutritionPanel";
 import StepsPanel from "./StepsPanel";
 import RecipePicker from "../recipes/RecipePicker";
@@ -146,6 +148,10 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
   // state because both the recipe and the suggestions have to be read through
   // it, and the two arrive from different requests.
   const [reviewVersion, setReviewVersion] = useState(null);
+  // The approved AI rewrite of this recipe, or null. A separate thing from
+  // reviewVersion: that one is a reviewer correcting our own text, this one is
+  // a model proposing a different recipe and a reviewer agreeing to part of it.
+  const [adjusted, setAdjusted] = useState(null);
   const [loading, setLoading] = useState(true);
   const [servings, setServings] = useState(4);
   const [activeTab, setActiveTab] = useState("Steps");
@@ -179,13 +185,18 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
       getRecipe(recipeId),
       getHousehold(),
       getCurrentReviewVersion(recipeId).catch(() => null),
-    ]).then(([recipeData, householdData, reviewData]) => {
+      // Most recipes have no approved rewrite, and one that fails to load must
+      // not take the recipe down with it: the recipe as published is still the
+      // recipe.
+      appliedEnhancement(recipeId).catch(() => null),
+    ]).then(([recipeData, householdData, reviewData, adjustedData]) => {
       if (cancelled) return;
       const version = reviewData?.version || null;
       const reviewed = recipeData
         ? applyReview(recipeData, null, version)
         : { recipe: recipeData };
       setReviewVersion(version);
+      setAdjusted(adjustedData?.enhancement || null);
       setRecipe(reviewed.recipe);
       setHousehold(householdData);
       setServings(recipeData?.servings || 4);
@@ -354,11 +365,16 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
             <DataTrace recipe={recipe} />
           </div>
 
-          <StepsPanel
-            recipe={recipe}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-          />
+          {/* The adjusted recipe sits above the steps rather than in the
+              right-hand column, because what it changes is the steps. */}
+          <div style={{ display: "grid", gap: 18 }}>
+            <AdjustedRecipe adjusted={adjusted} />
+            <StepsPanel
+              recipe={recipe}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+            />
+          </div>
 
           <AiPanel
             recipeId={recipe.recipe_id}
