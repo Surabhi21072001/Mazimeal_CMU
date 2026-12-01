@@ -11,9 +11,16 @@ function sourceChip(payload) {
     case "reviewed":
       return { text: payload.reviewed_by ? `reviewed by ${payload.reviewed_by}` : "reviewed", color: C.accent, bg: C.accentLight,
         title: "A person read and approved this text. It wins over anything the model would write now." };
+    // Cached text keeps whatever wrote it. With no model name the text came
+    // from the template, and saying only "cached" dropped the one honest thing
+    // the template chip says - that nothing was generated. Deployed suggestions
+    // are template text served from the cache, so this is the common case.
     case "cache":
-      return { text: model ? `${model} · cached` : "cached", color: C.accent, bg: C.accentLight,
-        title: "Written earlier and kept, so the page does not wait for the model again" };
+      return model
+        ? { text: `${model} · cached`, color: C.accent, bg: C.accentLight,
+            title: "Rewritten by a model earlier and kept, so the page does not wait for it again" }
+        : { text: "from the rules · cached", color: C.subtext, bg: C.bg,
+            title: "The rule's own words, written earlier and kept. No model was called." };
     case "local":
       return { text: model || "local model", color: C.accent, bg: C.accentLight,
         title: "Rewritten by a model running on this machine" };
