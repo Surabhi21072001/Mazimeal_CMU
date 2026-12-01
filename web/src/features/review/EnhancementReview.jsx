@@ -22,9 +22,13 @@ import { getSession } from "../../shared/services/auth/authStore";
 import AccountMenu from "../../shared/components/AccountMenu";
 import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import { Card, Chip, SectionTitle, SourceLink } from "../cook/bits";
+import { getSeedRecipes } from "../../shared/services/api/client";
 import {
   decideEnhancement,
+  enhancementCapability,
   enhancementQueue,
+  enhancementRun,
+  startEnhancementRun,
   uploadEnhancement,
 } from "../../shared/services/api/enhancements";
 import { normalize } from "./enhancementText";
@@ -328,6 +332,255 @@ function Problems({ detail }) {
   );
 }
 
+// Pressing it runs the pipeline for one recipe. The two unattended options -
+// a whole batch, and approving without review - are shown and disabled, with
+// the reason on them: the first real rewrite contained a change a reviewer had
+// to refuse, and a batch is a press that nobody watches. Hiding them would
+// invite the question again; disabling them answers it.
+function Parked({ label, reason }) {
+  return (
+    <label
+      title={reason}
+      style={{ display: "flex", gap: 8, alignItems: "baseline", cursor: "not-allowed", opacity: 0.55 }}
+    >
+      <input type="checkbox" disabled checked={false} readOnly />
+      <span style={{ fontSize: 12.5, color: C.subtext }}>
+        {label}
+        <span style={{ display: "block", fontSize: 11, color: C.dim, lineHeight: 1.55 }}>{reason}</span>
+      </span>
+    </label>
+  );
+}
+
+function RunPanel({ onStarted, running }) {
+  const [recipes, setRecipes] = useState([]);
+  const [recipeId, setRecipeId] = useState("");
+  const [ability, setAbility] = useState(null);
+  const [error, setError] = useState(null);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    getSeedRecipes()
+      .then((data) => live && setRecipes(data?.results || []))
+      .catch(() => live && setRecipes([]));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    enhancementCapability(recipeId || undefined)
+      .then((data) => live && setAbility(data))
+      .catch((err) => live && setError(err));
+    return () => {
+      live = false;
+    };
+  }, [recipeId]);
+
+  const start = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      onStarted(await startEnhancementRun(recipeId));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const alreadyRun = ability?.already_run || [];
+  const blocked = !ability?.can_run || running || starting || !recipeId;
+
+  return (
+    <Card style={{ display: "grid", gap: 12 }}>
+      <SectionTitle
+        right={
+          ability ? (
+            <Chip color={ability.can_run ? C.accent : C.gold} bg={ability.can_run ? C.accentLight : C.goldLight}>
+              {ability.can_run ? ability.model : "not configured"}
+            </Chip>
+          ) : null
+        }
+      >
+        Rewrite a recipe now
+      </SectionTitle>
+
+      {ability && !ability.can_run ? (
+        <p style={{ margin: 0, fontSize: 12.5, color: C.navy, background: C.goldLight, padding: "9px 11px", borderRadius: 8, lineHeight: 1.65 }}>
+          {!ability.pipeline_installed
+            ? "The rewrite pipeline is not part of this deployment, so nothing can be run here."
+            : "No model key is configured on the API host, so nothing can be run here."}{" "}
+          Rewrites already stored still work, and a file can still be uploaded below.
+        </p>
+      ) : null}
+
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <select
+          value={recipeId}
+          onChange={(event) => setRecipeId(event.target.value)}
+          style={{ padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.border}`, fontSize: 12.5, minWidth: 260 }}
+        >
+          <option value="">Choose a recipe…</option>
+          {recipes.map((recipe) => (
+            <option key={recipe.recipe_id} value={recipe.recipe_id}>
+              {recipe.name} ({recipe.ingredient_count} ingredients, {recipe.step_count} steps)
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={blocked}
+          onClick={start}
+          style={{
+            padding: "9px 16px",
+            borderRadius: 10,
+            border: `1px solid ${blocked ? C.border : C.accent}`,
+            background: blocked ? C.bg : C.accent,
+            color: blocked ? C.dim : C.white,
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: blocked ? "default" : "pointer",
+          }}
+        >
+          {running ? "A run is in progress" : starting ? "Starting…" : "Run the pipeline"}
+        </button>
+        {ability?.can_run ? (
+          <span style={{ fontSize: 11.5, color: C.subtext }}>
+            about {ability.typical_seconds}s and {Math.round(ability.typical_tokens / 1000)}k tokens of a
+            shared daily budget
+          </span>
+        ) : null}
+      </div>
+
+      {alreadyRun.length ? (
+        <p style={{ margin: 0, fontSize: 12, color: C.navy, background: C.goldLight, padding: "9px 11px", borderRadius: 8, lineHeight: 1.65 }}>
+          <strong>Already rewritten.</strong> This recipe has{" "}
+          {alreadyRun.map((run, index) => (
+            <span key={run.enhancement_id}>
+              {index ? ", " : ""}
+              {run.author.replace("model:", "")} &middot; {run.changes} change
+              {run.changes === 1 ? "" : "s"} &middot; {run.outcome || "undecided"}
+            </span>
+          ))}
+          . Running it again spends the budget on a question already answered.
+        </p>
+      ) : null}
+
+      {error ? (
+        <div style={{ background: C.coralLight, borderRadius: 8, padding: "9px 11px" }}>
+          <strong style={{ fontSize: 12.5, color: C.coral }}>{error.message}</strong>
+          {error.detail?.hint ? (
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: C.subtext }}>{error.detail.hint}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div style={{ display: "grid", gap: 8, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
+        <Parked
+          label="Run every recipe in one go"
+          reason={ability?.parked_reason || "Not enabled."}
+        />
+        <Parked
+          label="Approve without a person looking"
+          reason="The first real rewrite proposed resting a batter 30 minutes to ferment it, which a reviewer had to refuse. Nothing in the pipeline could catch that."
+        />
+      </div>
+    </Card>
+  );
+}
+
+// What the run is doing, from its own stages rather than a timer. One measured
+// run took 123 seconds and another 69, so a screen with nothing on it for two
+// minutes is a screen that looks broken.
+function RunProgress({ run, onFinished }) {
+  const [state, setState] = useState(run);
+
+  useEffect(() => {
+    if (state.status === "done" || state.status === "failed") return undefined;
+    let live = true;
+    const timer = setInterval(() => {
+      enhancementRun(run.run_id)
+        .then((next) => {
+          if (!live) return;
+          setState(next);
+          if (next.status === "done" || next.status === "failed") onFinished(next);
+        })
+        .catch((err) => {
+          if (!live) return;
+          // Progress is only kept while the run happens, so a restarted host
+          // loses it. The rewrite either reached the queue or it did not.
+          setState((previous) => ({
+            ...previous,
+            status: "failed",
+            error: "interrupted",
+            problems: [err.detail?.hint || err.message],
+          }));
+        });
+    }, 3000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [run.run_id, state.status, onFinished]);
+
+  const failed = state.status === "failed";
+  const done = state.status === "done";
+  return (
+    <Card style={{ display: "grid", gap: 10 }}>
+      <SectionTitle
+        right={
+          <Chip color={failed ? C.coral : done ? C.accent : C.subtext} bg={failed ? C.coralLight : done ? C.accentLight : C.bg}>
+            {state.elapsed_seconds}s
+          </Chip>
+        }
+      >
+        {failed ? "The run stopped" : done ? "Rewritten" : `Rewriting ${state.recipe_id}`}
+      </SectionTitle>
+      <ol style={{ margin: 0, padding: 0, display: "grid", gap: 4 }}>
+        {state.stages.map((stage, index) => {
+          const number = index + 1;
+          const reached = done || number < state.stage_number;
+          const current = !done && !failed && number === state.stage_number;
+          return (
+            <li
+              key={stage}
+              style={{
+                listStyle: "none",
+                fontSize: 12.5,
+                color: current ? C.navy : reached ? C.subtext : C.dim,
+                fontWeight: current ? 700 : 500,
+              }}
+            >
+              {reached ? "✓ " : current ? "→ " : "· "}
+              {stage}
+            </li>
+          );
+        })}
+      </ol>
+      {failed ? (
+        <div style={{ background: C.coralLight, borderRadius: 8, padding: "9px 11px" }}>
+          <strong style={{ fontSize: 12.5, color: C.coral }}>{state.error}</strong>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+            {(state.problems || []).map((problem, index) => (
+              <li key={index} style={{ fontSize: 12, color: C.subtext, lineHeight: 1.6 }}>
+                {problem}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {done ? (
+        <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.65 }}>
+          It is in the queue below, undecided. Nothing reaches a cook until you approve it.
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
 // The file names the recipe it is about, so the reviewer does not have to.
 function UploadBox({ onUploaded }) {
   const input = useRef(null);
@@ -625,6 +878,7 @@ export default function EnhancementReview({ onNavigate }) {
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
   const [chosen, setChosen] = useState(null);
+  const [run, setRun] = useState(null);
 
   const load = useCallback(() => {
     enhancementQueue()
@@ -653,6 +907,17 @@ export default function EnhancementReview({ onNavigate }) {
     setChosen(record);
     load();
   };
+
+  // A finished run puts a rewrite in the queue, so reload to have it there to
+  // open - and record the final state here too, or the panel above would go on
+  // believing a run is in progress and keep its button disabled.
+  const runFinished = useCallback(
+    (state) => {
+      setRun(state);
+      if (state.status === "done") load();
+    },
+    [load]
+  );
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg, fontFamily: "Plus Jakarta Sans, sans-serif" }}>
@@ -683,6 +948,15 @@ export default function EnhancementReview({ onNavigate }) {
           </Card>
         ) : (
           <>
+            <RunPanel
+              onStarted={setRun}
+              running={Boolean(run && run.status !== "done" && run.status !== "failed")}
+            />
+
+            {run ? (
+              <RunProgress key={run.run_id} run={run} onFinished={runFinished} />
+            ) : null}
+
             <UploadBox onUploaded={refresh} />
 
             {error ? (

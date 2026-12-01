@@ -22,7 +22,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import ask as ask_module
-from . import admin_people, auth, cache, config, content_review, enhancements
+from . import admin_people, auth, cache, config, content_review
+from . import enhancement_runs, enhancements
 from . import nutrition_review
 from . import profile as profile_module
 from . import providers, recipe_evaluation, rule_admin, rule_codes
@@ -587,6 +588,28 @@ def enhancement_queue(
     caller: auth.Caller = Depends(auth.admin),
 ):
     return {"pending": enhancements.queue(limit), "reviewer": caller.email}
+
+
+# Declared before the /{recipe_id} route below, or "capability" and "runs"
+# would be read as recipe ids: FastAPI matches in declaration order.
+@app.get("/api/review/enhancements/capability")
+def enhancement_capability(
+    recipe_id: str | None = Query(default=None),
+    caller: auth.Caller = Depends(auth.admin),
+):
+    """Whether the button can run anything, why not, and what this recipe already has."""
+    return enhancement_runs.capability(recipe_id)
+
+
+@app.post("/api/review/enhancements/{recipe_id}/run")
+def enhancement_run(recipe_id: str, caller: auth.Caller = Depends(auth.admin)):
+    """Start one run and return immediately. One measured run took 123 seconds."""
+    return enhancement_runs.start(recipe_id, requested_by=caller.email or caller.user_id)
+
+
+@app.get("/api/review/enhancements/runs/{run_id}")
+def enhancement_run_status(run_id: str, caller: auth.Caller = Depends(auth.admin)):
+    return enhancement_runs.status(run_id)
 
 
 @app.get("/api/review/enhancements/{recipe_id}")

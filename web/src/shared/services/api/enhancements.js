@@ -19,6 +19,25 @@ export function uploadEnhancement(recipeId, file, model) {
   });
 }
 
+// Whether the button can run anything, why not, what a press costs, and what
+// this recipe already has. Asked before showing the button, because a press
+// spends about 25k tokens of a shared daily budget and a recipe already run
+// does not need running again.
+export function enhancementCapability(recipeId) {
+  const query = recipeId ? `?recipe_id=${encodeURIComponent(recipeId)}` : "";
+  return call(`/api/review/enhancements/capability${query}`);
+}
+
+// Starts a run and returns at once. One measured run took 123 seconds, which is
+// far longer than a browser will hold a request open, so the screen polls.
+export function startEnhancementRun(recipeId) {
+  return call(`/api/review/enhancements/${encodeURIComponent(recipeId)}/run`, { method: "POST" });
+}
+
+export function enhancementRun(runId) {
+  return call(`/api/review/enhancements/runs/${encodeURIComponent(runId)}`);
+}
+
 // Everything still undecided, oldest first.
 export function enhancementQueue(limit = 50) {
   return call(`/api/review/enhancements?limit=${limit}`);

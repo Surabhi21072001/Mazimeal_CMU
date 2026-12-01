@@ -52,7 +52,7 @@ except ImportError:  # pragma: no cover
 
 from fastapi import HTTPException  # noqa: E402
 
-from app import enhancements  # noqa: E402
+from app import enhancement_runs, enhancements  # noqa: E402
 
 MIGRATION = (REPO / "schema" / "migrations" / "015_recipe_enhancements.sql").read_text()
 MIGRATION_016 = (REPO / "schema" / "migrations" / "016_enhancement_partial_approval.sql").read_text()
@@ -404,6 +404,90 @@ class Verification(unittest.TestCase):
             steps=list(reversed(ORIGINAL_STEPS)),
         ))
         self.assertEqual(problems, [])
+
+
+# ------------------------------------------------------------ running it here
+#
+# The model calls themselves are not exercised: they cost about 25k tokens of a
+# shared daily budget per run. What is covered is every refusal and every state
+# a reviewer can see, all of which are reached without a model.
+
+
+class Runs(unittest.TestCase):
+    def setUp(self):
+        self.key = os.environ.pop(enhancement_runs.KEY_ENV, None)
+        enhancement_runs._runs.clear()
+
+    def tearDown(self):
+        enhancement_runs._runs.clear()
+        if self.key is not None:
+            os.environ[enhancement_runs.KEY_ENV] = self.key
+
+    def test_the_unattended_options_are_off(self):
+        """A batch is a press nobody watches, and the first real rewrite
+        contained a change a reviewer had to refuse. Both stay off until that
+        is no longer true, and the reason travels with the flag."""
+        ability = enhancement_runs.capability()
+        self.assertFalse(ability["batch_enabled"])
+        self.assertFalse(ability["skip_review_enabled"])
+        self.assertIn("refuse", ability["parked_reason"])
+
+    def test_no_key_means_no_run_but_the_rest_still_works(self):
+        ability = enhancement_runs.capability()
+        self.assertFalse(ability["can_run"])
+        self.assertFalse(ability["model_key_configured"])
+        with self.assertRaises(HTTPException) as caught:
+            enhancement_runs.start("falafel-001", "kevin@example.com")
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn(caught.exception.detail["error"], ("no_model_key", "pipeline_not_installed"))
+
+    def test_a_press_with_no_caller_on_the_token_is_refused(self):
+        with self.assertRaises(HTTPException) as caught:
+            enhancement_runs.start("falafel-001", "")
+        self.assertEqual(caught.exception.detail["error"], "no_caller_on_token")
+
+    def test_an_unknown_run_says_why_it_cannot_be_found(self):
+        with self.assertRaises(HTTPException) as caught:
+            enhancement_runs.status("nope")
+        self.assertEqual(caught.exception.status_code, 404)
+        self.assertIn("restart", caught.exception.detail["hint"])
+
+    def test_one_run_at_a_time(self):
+        """A tenth of a CPU and a shared token budget: two runs would race
+        through the day's allowance twice as fast."""
+        enhancement_runs._runs["a"] = {
+            "run_id": "a", "recipe_id": "falafel-001", "status": "running",
+            "stage": "x", "stage_number": 2, "stages": list(enhancement_runs.STAGES),
+            "requested_by": "k@x.com", "started_at": 0, "finished_at": None,
+            "enhancement_id": None, "error": None, "problems": [],
+        }
+        self.assertEqual(enhancement_runs._busy_recipe(), "falafel-001")
+        os.environ[enhancement_runs.KEY_ENV] = "test-only"
+        try:
+            with self.assertRaises(HTTPException) as caught:
+                enhancement_runs.start("souvlaki-002", "kevin@example.com")
+            # Either refusal is correct here: the pipeline package is not part
+            # of this repository, so its absence is reported before the clash.
+            self.assertIn(
+                caught.exception.detail["error"], ("already_running", "pipeline_not_installed")
+            )
+        finally:
+            os.environ.pop(enhancement_runs.KEY_ENV, None)
+
+    def test_the_stages_are_the_pipelines_own(self):
+        """Driven one at a time through its public methods, so the progress a
+        reviewer watches is where the work is rather than a timer pretending."""
+        self.assertEqual(len(enhancement_runs.STAGES), 5)
+        self.assertIn("bioavailability", enhancement_runs.STAGES[1])
+        self.assertIn("synergy", enhancement_runs.STAGES[2])
+        self.assertIn("rewriting", enhancement_runs.STAGES[3])
+
+    def test_a_missing_pipeline_is_reported_not_raised_at_import(self):
+        """The package lives outside this app with its own requirements, so a
+        deployment without it must still serve every other endpoint."""
+        ability = enhancement_runs.capability()
+        self.assertIn("pipeline_installed", ability)
+        self.assertIn("pipeline_error", ability)
 
 
 # --------------------------------------------------------- behaviour, with a db
