@@ -31,7 +31,11 @@ import { normalize } from "./enhancementText";
 
 const RESPONSIVE = NAV_RESPONSIVE + `
 .enh-wrap { max-width: 1040px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
-.enh-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+/* align-items: start, or the grid stretches both cards to the taller one and
+   the shorter column ends in a band of blank space that reads as missing lines.
+   The rewritten steps are much longer than the lines they replace, so the right
+   column is reliably taller. */
+.enh-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 @media (max-width: 760px) { .enh-diff { grid-template-columns: 1fr; } }
 `;
 
@@ -40,6 +44,7 @@ function Line({ text, tone }) {
     kept: { bg: "transparent", color: C.text, border: "transparent" },
     added: { bg: C.accentLight, color: C.navy, border: C.accent },
     gone: { bg: C.coralLight, color: C.navy, border: C.coral },
+    unexplained: { bg: C.goldLight, color: C.navy, border: C.gold },
   };
   const t = tones[tone];
   return (
@@ -57,8 +62,14 @@ function Line({ text, tone }) {
       }}
     >
       {tone === "added" ? <strong style={{ color: C.accent }}>+ </strong> : null}
+      {tone === "unexplained" ? <strong style={{ color: C.gold }}>+ </strong> : null}
       {tone === "gone" ? <strong style={{ color: C.coral }}>− </strong> : null}
       {text}
+      {tone === "unexplained" ? (
+        <span style={{ display: "block", marginTop: 2, fontSize: 11, color: C.subtext }}>
+          added, but no rule asked for it
+        </span>
+      ) : null}
     </li>
   );
 }
@@ -67,11 +78,26 @@ function Line({ text, tone }) {
 // ids - it is plain strings - so lining a change up against one ingredient row
 // of OUR recipe would mean matching text back onto a row, which is the one
 // fragile step worth avoiding. Two columns need no ids at all.
-function Diff({ original, rewritten }) {
+export function Diff({ original, rewritten, changes = [] }) {
   const originalLines = [...(original?.ingredients || []), ...(original?.steps || [])];
   const rewrittenLines = [...(rewritten?.ingredients || []), ...(rewritten?.steps || [])];
   const originalSet = new Set(originalLines.map(normalize));
   const rewrittenSet = new Set(rewrittenLines.map(normalize));
+
+  // A new line is accounted for when some change says it wrote that line - its
+  // text_after IS the line. Containment is not enough: the model added a bare
+  // "breadcrumbs" ingredient whose word also appears inside a rewritten STEP,
+  // and treating that as an explanation would hide exactly the case worth
+  // seeing. The pipeline's C-rules check that every recorded change is real,
+  // not that every new line was recorded, so this is the gap a reader covers.
+  const written = new Set(
+    changes.flatMap((change) => (change.text_after ? [normalize(change.text_after)] : []))
+  );
+  const toneFor = (line) => {
+    const key = normalize(line);
+    if (originalSet.has(key)) return "kept";
+    return written.has(key) ? "added" : "unexplained";
+  };
 
   return (
     <div className="enh-diff">
@@ -98,7 +124,7 @@ function Diff({ original, rewritten }) {
             <Line
               key={`r${index}`}
               text={line}
-              tone={originalSet.has(normalize(line)) ? "kept" : "added"}
+              tone={toneFor(line)}
             />
           ))}
         </ul>
@@ -512,7 +538,11 @@ export default function EnhancementReview({ onNavigate }) {
 
             {chosen ? (
               <>
-                <Diff original={chosen.original} rewritten={chosen.recipe} />
+                <Diff
+                  original={chosen.original}
+                  rewritten={chosen.recipe}
+                  changes={chosen.change_log}
+                />
                 <ChangeLog changes={chosen.change_log} evidenceSources={chosen.evidence_sources} />
                 {chosen.adaptation_notes?.length ? (
                   <Card style={{ display: "grid", gap: 6 }}>
