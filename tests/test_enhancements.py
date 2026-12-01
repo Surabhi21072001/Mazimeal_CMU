@@ -99,11 +99,18 @@ class MigrationText(unittest.TestCase):
         self.assertIn("REVOKE ALL ON public.recipe_enhancements FROM anon, authenticated", MIGRATION)
         self.assertNotIn("CREATE POLICY", MIGRATION)
 
+    def test_the_original_is_kept_with_the_rewrite(self):
+        """A diff read against the recipe today would misreport a rewrite made
+        before somebody edited that recipe."""
+        self.assertIn("source_content    JSONB       NOT NULL", MIGRATION)
+        self.assertIn("ck_re_source", MIGRATION)
+
     def test_a_null_safe_content_check(self):
         """A bare jsonb_typeof(content -> 'key') is NULL for a missing key, and a
         CHECK that evaluates to NULL passes. The constraint must coalesce."""
         self.assertIn("coalesce(jsonb_typeof(content -> 'steps'), '') = 'array'", MIGRATION)
         self.assertIn("coalesce(jsonb_typeof(content -> 'ingredients'), '') = 'array'", MIGRATION)
+        self.assertIn("coalesce(jsonb_typeof(source_content -> 'steps'), '') = 'array'", MIGRATION)
 
     def test_a_decision_is_all_three_columns_or_none(self):
         self.assertIn("ck_re_decision", MIGRATION)
@@ -273,6 +280,12 @@ class Behaviour(unittest.TestCase):
 
     def upload(self, payload=None, **kw):
         return enhancements.upload(self.recipe_id, payload or a_file(), uploaded_by="kevin@example.com", **kw)
+
+    def test_the_diff_can_be_read_without_re_reading_the_recipe(self):
+        record = self.upload()
+        self.assertEqual(record["original"]["ingredients"], ORIGINAL_INGREDIENTS)
+        self.assertEqual(record["original"]["steps"], ORIGINAL_STEPS)
+        self.assertEqual(len(record["recipe"]["ingredients"]), len(ORIGINAL_INGREDIENTS) + 1)
 
     def test_an_upload_is_stored_undecided(self):
         record = self.upload()

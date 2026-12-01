@@ -245,17 +245,17 @@ def verify(original_ingredients, original_steps, ingredients, steps, change_log,
 # ---------------------------------------------------------------------------
 
 _COLUMNS = """
-    enhancement_id, recipe_id, author, content, change_log, adaptation_notes,
-    evidence_sources, stage_reports, rule_ids, checks, uploaded_by, created_at,
-    outcome, reviewer, note, decided_at
+    enhancement_id, recipe_id, author, content, source_content, change_log,
+    adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
+    uploaded_by, created_at, outcome, reviewer, note, decided_at
 """
 
 
 def _row(row, recipe_id: str | None = None) -> dict:
     (
-        enhancement_id, db_recipe_id, author, content, change_log, adaptation_notes,
-        evidence_sources, stage_reports, rule_ids, checks, uploaded_by, created_at,
-        outcome, reviewer, note, decided_at,
+        enhancement_id, db_recipe_id, author, content, source_content, change_log,
+        adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
+        uploaded_by, created_at, outcome, reviewer, note, decided_at,
     ) = row
     return {
         "enhancement_id": str(enhancement_id),
@@ -263,6 +263,9 @@ def _row(row, recipe_id: str | None = None) -> dict:
         "db_recipe_id": str(db_recipe_id),
         "author": author,
         "recipe": content,
+        # The recipe the rewrite was made from, so a screen can diff the two
+        # without re-reading a recipe that may have changed since.
+        "original": source_content,
         "change_log": change_log or [],
         "adaptation_notes": adaptation_notes or [],
         "evidence_sources": evidence_sources or {},
@@ -324,13 +327,15 @@ def upload(recipe_id: str, payload: dict, uploaded_by: str, model: str | None = 
         author = f"model:{str(file_model or model or 'unknown').split('/')[-1]}"
         row = conn.execute(
             f"""INSERT INTO recipe_enhancements
-                    (recipe_id, author, content, change_log, adaptation_notes,
-                     evidence_sources, stage_reports, rule_ids, checks, uploaded_by)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    (recipe_id, author, content, source_content, change_log,
+                     adaptation_notes, evidence_sources, stage_reports, rule_ids,
+                     checks, uploaded_by)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 RETURNING {_COLUMNS}""",
             (
                 db_id, author,
                 json.dumps({"title": payload["recipe"]["title"], "ingredients": ingredients, "steps": steps}),
+                json.dumps({"ingredients": original_ingredients, "steps": original_steps}),
                 json.dumps(change_log),
                 json.dumps(payload.get("adaptation_notes") or []),
                 json.dumps(payload.get("evidence_sources") or {}),

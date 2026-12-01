@@ -62,6 +62,14 @@ CREATE TABLE IF NOT EXISTS public.recipe_enhancements (
     -- The rewritten recipe: {"title": str, "ingredients": [str], "steps": [str]}.
     content           JSONB       NOT NULL,
 
+    -- The recipe as it was when this rewrite was made, in the pipeline's own
+    -- wording: {"ingredients": [str], "steps": [str]}. Stored rather than
+    -- re-read, because a diff has to show what the model actually changed. A
+    -- recipe edited afterwards would otherwise make the rewrite look like it
+    -- had done something it never did - the same reason
+    -- recipe_content_versions keeps inputs_fingerprint.
+    source_content    JSONB       NOT NULL,
+
     -- One entry per edit: {"rule_ids": [str], "text_before": str, "text_after": str}.
     -- Empty is refused. The pipeline returns the ORIGINAL recipe with an empty
     -- change log when its governance rejected every attempt, and storing that
@@ -113,6 +121,11 @@ CREATE TABLE IF NOT EXISTS public.recipe_enhancements (
         AND coalesce(jsonb_typeof(content -> 'ingredients'), '') = 'array'
         AND coalesce(jsonb_typeof(content -> 'steps'), '') = 'array'
     ),
+    CONSTRAINT ck_re_source   CHECK (
+        jsonb_typeof(source_content) = 'object'
+        AND coalesce(jsonb_typeof(source_content -> 'ingredients'), '') = 'array'
+        AND coalesce(jsonb_typeof(source_content -> 'steps'), '') = 'array'
+    ),
     CONSTRAINT ck_re_outcome  CHECK (outcome IS NULL OR outcome IN ('applied', 'rejected')),
     -- A decision is one event: the verdict, who reached it and when, together
     -- or not at all. Half a decision is not auditable.
@@ -129,6 +142,7 @@ COMMENT ON COLUMN public.recipe_enhancements.author           IS 'model:<name> f
 COMMENT ON COLUMN public.recipe_enhancements.uploaded_by      IS 'Email from the verified Supabase JWT. Never taken from the request body.';
 COMMENT ON COLUMN public.recipe_enhancements.reviewer         IS 'Email from the verified Supabase JWT of whoever decided. Never from the body.';
 COMMENT ON COLUMN public.recipe_enhancements.checks           IS 'What the API verified on upload: surviving lines, text_after present, rule ids known. Nutrition is NOT verified - an added ingredient makes recipe_nutrition stale.';
+COMMENT ON COLUMN public.recipe_enhancements.source_content   IS 'The recipe as it was when the rewrite was made. The diff is read against this, not against the recipe today.';
 COMMENT ON COLUMN public.recipe_enhancements.change_log       IS 'One entry per edit, citing rule_ids. Never empty: an empty log means the pipeline gave up and returned the original.';
 
 -- At most one applied rewrite per recipe. Two approved rewrites of one recipe

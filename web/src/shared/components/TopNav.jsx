@@ -33,14 +33,24 @@ const TABS = [
     hash: "#/review",
     label: "Recipe review",
     title: "Approve, edit or reject the suggestion text, one recipe at a time",
-    // #/review/nutrition is its own tab, so this one must not claim it.
-    active: (h) => h.startsWith("#/review") && !h.startsWith("#/review/nutrition"),
+    // The two deeper review screens are their own tabs, so this one must not
+    // claim their hashes.
+    active: (h) =>
+      h.startsWith("#/review")
+      && !h.startsWith("#/review/nutrition")
+      && !h.startsWith("#/review/enhancements"),
   },
   {
     hash: "#/review/nutrition",
     label: "Nutrition review",
     title: "Whether each recipe's numbers can be right at all",
     active: (h) => h.startsWith("#/review/nutrition"),
+  },
+  {
+    hash: "#/review/enhancements",
+    label: "Rewrites",
+    title: "Recipes the offline pipeline rewrote, waiting for a person to approve them",
+    active: (h) => h.startsWith("#/review/enhancements"),
   },
   {
     hash: "#/admin",

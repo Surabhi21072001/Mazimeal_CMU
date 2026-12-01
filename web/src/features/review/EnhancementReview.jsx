@@ -1,0 +1,538 @@
+// Reviewing a rewritten recipe, not a tip about one.
+//
+// The other two review screens judge what we SAY about a recipe: whether the
+// suggestion text is good, whether the numbers can be right. This one judges a
+// rewrite of the recipe itself - the garlic crushed before the heat, the lemon
+// juice added to the ingredients and worked into a step - produced by the
+// offline pipeline and uploaded as the JSON file it wrote.
+//
+// Nothing on this screen runs a model. The pipeline needs a paid key and its
+// own Python environment, so it cannot run in the API, and a button that
+// pretended otherwise would be a button that fails. A reviewer brings the file.
+//
+// Two things the screen is careful to say out loud, because a reviewer who
+// assumed either one would approve something wrong:
+//   * the nutrition figures are the ORIGINAL recipe's. An added ingredient
+//     changes them and nothing recomputes recipe_nutrition.
+//   * a rewrite reaches a cook only once it is approved here. The pipeline has
+//     no human stage, and a rewrite can be wrong without being numerically wrong.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { C } from "../../shared/theme/colors";
+import { getSession } from "../../shared/services/auth/authStore";
+import AccountMenu from "../../shared/components/AccountMenu";
+import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
+import { Card, Chip, SectionTitle, SourceLink } from "../cook/bits";
+import {
+  decideEnhancement,
+  enhancementQueue,
+  uploadEnhancement,
+} from "../../shared/services/api/enhancements";
+import { normalize } from "./enhancementText";
+
+const RESPONSIVE = NAV_RESPONSIVE + `
+.enh-wrap { max-width: 1040px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
+.enh-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 760px) { .enh-diff { grid-template-columns: 1fr; } }
+`;
+
+function Line({ text, tone }) {
+  const tones = {
+    kept: { bg: "transparent", color: C.text, border: "transparent" },
+    added: { bg: C.accentLight, color: C.navy, border: C.accent },
+    gone: { bg: C.coralLight, color: C.navy, border: C.coral },
+  };
+  const t = tones[tone];
+  return (
+    <li
+      style={{
+        listStyle: "none",
+        padding: "6px 9px",
+        marginBottom: 3,
+        borderRadius: 7,
+        borderLeft: `3px solid ${t.border}`,
+        background: t.bg,
+        color: t.color,
+        fontSize: 12.5,
+        lineHeight: 1.6,
+      }}
+    >
+      {tone === "added" ? <strong style={{ color: C.accent }}>+ </strong> : null}
+      {tone === "gone" ? <strong style={{ color: C.coral }}>− </strong> : null}
+      {text}
+    </li>
+  );
+}
+
+// Side by side rather than inline marks. The pipeline's output carries no line
+// ids - it is plain strings - so lining a change up against one ingredient row
+// of OUR recipe would mean matching text back onto a row, which is the one
+// fragile step worth avoiding. Two columns need no ids at all.
+function Diff({ original, rewritten }) {
+  const originalLines = [...(original?.ingredients || []), ...(original?.steps || [])];
+  const rewrittenLines = [...(rewritten?.ingredients || []), ...(rewritten?.steps || [])];
+  const originalSet = new Set(originalLines.map(normalize));
+  const rewrittenSet = new Set(rewrittenLines.map(normalize));
+
+  return (
+    <div className="enh-diff">
+      <Card style={{ display: "grid", gap: 8 }}>
+        <SectionTitle right={<Chip color={C.subtext}>{originalLines.length} lines</Chip>}>
+          The recipe as it was
+        </SectionTitle>
+        <ul style={{ margin: 0, padding: 0 }}>
+          {originalLines.map((line, index) => (
+            <Line
+              key={`o${index}`}
+              text={line}
+              tone={rewrittenSet.has(normalize(line)) ? "kept" : "gone"}
+            />
+          ))}
+        </ul>
+      </Card>
+      <Card style={{ display: "grid", gap: 8 }}>
+        <SectionTitle right={<Chip color={C.subtext}>{rewrittenLines.length} lines</Chip>}>
+          Rewritten
+        </SectionTitle>
+        <ul style={{ margin: 0, padding: 0 }}>
+          {rewrittenLines.map((line, index) => (
+            <Line
+              key={`r${index}`}
+              text={line}
+              tone={originalSet.has(normalize(line)) ? "kept" : "added"}
+            />
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}
+
+function ChangeLog({ changes, evidenceSources }) {
+  return (
+    <Card style={{ display: "grid", gap: 12 }}>
+      <SectionTitle right={<Chip color={C.subtext}>{changes.length}</Chip>}>
+        What changed, and which rule asked for it
+      </SectionTitle>
+      {changes.map((change, index) => (
+        <div
+          key={index}
+          style={{ display: "grid", gap: 6, paddingBottom: 10, borderBottom: `1px solid ${C.border}` }}
+        >
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            {(change.rule_ids || []).map((ruleId) => (
+              <span key={ruleId} style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                <Chip color={C.accent} bg={C.accentLight} border={C.accent}>
+                  {ruleId}
+                </Chip>
+                {(evidenceSources?.[ruleId] || []).map((source) => (
+                  <SourceLink key={source.url} href={source.url} />
+                ))}
+              </span>
+            ))}
+          </div>
+          {change.text_before ? (
+            <div style={{ fontSize: 12.5, color: C.subtext, textDecoration: "line-through" }}>
+              {change.text_before}
+            </div>
+          ) : null}
+          {change.text_after ? (
+            <div style={{ fontSize: 12.5, color: C.navy, fontWeight: 600 }}>{change.text_after}</div>
+          ) : null}
+          {!change.text_before && change.text_after ? (
+            <div style={{ fontSize: 11.5, color: C.dim }}>added</div>
+          ) : null}
+          {change.text_before && !change.text_after ? (
+            <div style={{ fontSize: 11.5, color: C.dim }}>removed</div>
+          ) : null}
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+// What the server was able to prove about the file, said plainly. The one that
+// matters most is the one it could NOT prove.
+function Checks({ checks }) {
+  const rows = [
+    ["Lines of the original kept", `${checks.lines_kept} of ${checks.original_lines}`],
+    ["Lines replaced by a recorded change", checks.lines_replaced],
+    ["Lines added", checks.lines_added],
+    ["Lines lost without explanation", checks.lines_unexplained],
+  ];
+  return (
+    <Card style={{ display: "grid", gap: 10 }}>
+      <SectionTitle>What was checked on upload</SectionTitle>
+      <dl style={{ margin: 0, display: "grid", gap: 4 }}>
+        {rows.map(([label, value]) => (
+          <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5 }}>
+            <dt style={{ color: C.subtext }}>{label}</dt>
+            <dd style={{ margin: 0, color: C.navy, fontWeight: 700 }}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p
+        style={{
+          margin: 0,
+          padding: "9px 11px",
+          borderRadius: 8,
+          background: C.goldLight,
+          color: C.navy,
+          fontSize: 12,
+          lineHeight: 1.65,
+        }}
+      >
+        <strong>The nutrition figures on the cook screen are the original recipe&rsquo;s.</strong>{" "}
+        A rewrite that adds an ingredient changes them, and nothing recomputes them yet. Judge the
+        cooking, not the numbers.
+      </p>
+    </Card>
+  );
+}
+
+function Problems({ detail }) {
+  const problems = detail?.problems;
+  if (!problems?.length) return null;
+  return (
+    <ul style={{ margin: "6px 0 0", paddingLeft: 18, display: "grid", gap: 4 }}>
+      {problems.map((problem, index) => (
+        <li key={index} style={{ fontSize: 12, color: C.coral, lineHeight: 1.6 }}>
+          {problem}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The file names the recipe it is about, so the reviewer does not have to.
+function UploadBox({ onUploaded }) {
+  const input = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [model, setModel] = useState("");
+
+  const take = async (file) => {
+    setError(null);
+    setBusy(true);
+    try {
+      const text = await file.text();
+      let payload;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        throw new Error(`${file.name} is not valid JSON.`);
+      }
+      const recipeId = payload?.recipe_id;
+      if (!recipeId) throw new Error(`${file.name} carries no recipe_id, so there is nothing to attach it to.`);
+      const { enhancement } = await uploadEnhancement(recipeId, payload, model.trim() || undefined);
+      onUploaded(enhancement);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+
+  return (
+    <Card style={{ display: "grid", gap: 10 }}>
+      <SectionTitle>Upload a pipeline result</SectionTitle>
+      <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.7 }}>
+        One JSON file per recipe, as <code>pipeline/enhance_recipes.py</code> wrote it. The file says
+        which recipe it is about. The server checks that it really is about that recipe before
+        storing it, and refuses it with the reason if not.
+      </p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <input
+          ref={input}
+          type="file"
+          accept="application/json,.json"
+          disabled={busy}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) take(file);
+          }}
+          style={{ fontSize: 12.5, color: C.subtext }}
+        />
+        <input
+          value={model}
+          onChange={(event) => setModel(event.target.value)}
+          placeholder="which model wrote it (optional)"
+          style={{
+            padding: "8px 10px",
+            borderRadius: 8,
+            border: `1px solid ${C.border}`,
+            fontSize: 12.5,
+            color: C.text,
+            minWidth: 220,
+          }}
+        />
+        {busy ? <Chip color={C.subtext}>checking…</Chip> : null}
+      </div>
+      {error ? (
+        <div style={{ background: C.coralLight, borderRadius: 8, padding: "9px 11px" }}>
+          <strong style={{ fontSize: 12.5, color: C.coral }}>{error.message}</strong>
+          <Problems detail={error.detail} />
+          {error.detail?.problems?.length ? (
+            <p style={{ margin: "8px 0 0", fontSize: 11.5, color: C.subtext, lineHeight: 1.6 }}>
+              Nothing was stored. Send these lines to whoever ran the pipeline - they describe the
+              file, not your upload.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function Decide({ record, onDecided }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const decide = async (outcome) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { enhancement } = await decideEnhancement(record.enhancement_id, outcome, note);
+      onDecided(enhancement);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (record.review.outcome) {
+    return (
+      <Card style={{ display: "grid", gap: 6 }}>
+        <SectionTitle>Decided</SectionTitle>
+        <p style={{ margin: 0, fontSize: 12.5, color: C.subtext }}>
+          <strong style={{ color: record.review.outcome === "applied" ? C.accent : C.coral }}>
+            {record.review.outcome}
+          </strong>{" "}
+          by {record.review.reviewer}
+          {record.review.note ? ` — ${record.review.note}` : ""}
+        </p>
+      </Card>
+    );
+  }
+
+  return (
+    <Card style={{ display: "grid", gap: 10 }}>
+      <SectionTitle>Your decision</SectionTitle>
+      <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.7 }}>
+        Approving this is what lets a cook see it. One recipe has one approved rewrite, so approving
+        a second needs the first rejected.
+      </p>
+      <textarea
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder="Why (optional, and worth writing when you reject)"
+        rows={2}
+        style={{
+          padding: "9px 11px",
+          borderRadius: 8,
+          border: `1px solid ${C.border}`,
+          fontSize: 12.5,
+          color: C.text,
+          fontFamily: "inherit",
+          resize: "vertical",
+        }}
+      />
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => decide("applied")}
+          style={{
+            padding: "9px 16px",
+            borderRadius: 10,
+            border: `1px solid ${C.accent}`,
+            background: busy ? C.bg : C.accent,
+            color: busy ? C.dim : C.white,
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: busy ? "default" : "pointer",
+          }}
+        >
+          Approve, and show it to cooks
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => decide("rejected")}
+          style={{
+            padding: "9px 16px",
+            borderRadius: 10,
+            border: `1px solid ${C.coralLight}`,
+            background: C.white,
+            color: C.coral,
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: busy ? "default" : "pointer",
+          }}
+        >
+          Reject
+        </button>
+      </div>
+      {error ? (
+        <div style={{ background: C.coralLight, borderRadius: 8, padding: "9px 11px" }}>
+          <strong style={{ fontSize: 12.5, color: C.coral }}>{error.message}</strong>
+          {error.detail?.hint ? (
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: C.subtext }}>{error.detail.hint}</p>
+          ) : null}
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function QueueRow({ record, selected, onSelect }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(record)}
+      style={{
+        textAlign: "left",
+        padding: "10px 12px",
+        borderRadius: 10,
+        border: `1px solid ${selected ? C.accent : C.border}`,
+        background: selected ? C.accentLight : C.white,
+        cursor: "pointer",
+        display: "grid",
+        gap: 3,
+      }}
+    >
+      <strong style={{ fontSize: 13, color: C.navy }}>{record.recipe?.title || record.recipe_id}</strong>
+      <span style={{ fontSize: 11.5, color: C.subtext }}>
+        {record.change_log.length} change{record.change_log.length === 1 ? "" : "s"} ·{" "}
+        {record.rule_ids.join(", ") || "no rules"} · {record.author.replace("model:", "")}
+      </span>
+      <span style={{ fontSize: 11, color: C.dim }}>
+        uploaded by {record.uploaded_by} · {new Date(record.created_at).toLocaleDateString()}
+      </span>
+    </button>
+  );
+}
+
+export default function EnhancementReview({ onNavigate }) {
+  const [signedIn, setSignedIn] = useState(false);
+  const [pending, setPending] = useState(null);
+  const [error, setError] = useState(null);
+  const [chosen, setChosen] = useState(null);
+
+  const load = useCallback(() => {
+    enhancementQueue()
+      .then((data) => {
+        setPending(data.pending);
+        setError(null);
+      })
+      .catch((err) => setError(err));
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    getSession().then((session) => {
+      if (!live) return;
+      setSignedIn(Boolean(session));
+      if (session) load();
+      else setPending([]);
+    });
+    return () => {
+      live = false;
+    };
+  }, [load]);
+
+  // An upload or a decision changes the queue, and the chosen record with it.
+  const refresh = (record) => {
+    setChosen(record);
+    load();
+  };
+
+  return (
+    <div style={{ minHeight: "100vh", background: C.bg, fontFamily: "Plus Jakarta Sans, sans-serif" }}>
+      <style>{RESPONSIVE}</style>
+      <TopNav onNavigate={onNavigate} subtitle="Rewritten recipes, waiting on a person">
+        <AccountMenu />
+      </TopNav>
+
+      <main className="enh-wrap">
+        <Card style={{ display: "grid", gap: 10 }}>
+          <h1 style={{ margin: 0, fontFamily: "Fraunces, serif", fontSize: 21, fontWeight: 600, color: C.navy }}>
+            Should this rewrite reach a cook?
+          </h1>
+          <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.7 }}>
+            The other review screens judge what we say about a recipe. This one judges a rewrite of
+            the recipe itself, written by a model that ran offline against the bioavailability and
+            synergy rules. Nothing here calls a model: a reviewer brings the file it wrote, and the
+            rewrite stays invisible to cooks until somebody approves it.
+          </p>
+        </Card>
+
+        {!signedIn ? (
+          <Card>
+            <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.7 }}>
+              Sign in at the top right. Uploading a file and approving a rewrite both need a
+              reviewer account, because the record of who decided is the point of it.
+            </p>
+          </Card>
+        ) : (
+          <>
+            <UploadBox onUploaded={refresh} />
+
+            {error ? (
+              <Card>
+                <strong style={{ fontSize: 12.5, color: C.coral }}>{error.message}</strong>
+              </Card>
+            ) : null}
+
+            <Card style={{ display: "grid", gap: 8 }}>
+              <SectionTitle right={pending ? <Chip color={C.subtext}>{pending.length}</Chip> : null}>
+                Waiting for a decision
+              </SectionTitle>
+              {pending === null ? (
+                <p style={{ margin: 0, fontSize: 12.5, color: C.subtext }}>Reading the queue…</p>
+              ) : pending.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.7 }}>
+                  Nothing waiting. Upload a file above to put a rewrite in this queue.
+                </p>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {pending.map((record) => (
+                    <QueueRow
+                      key={record.enhancement_id}
+                      record={record}
+                      selected={chosen?.enhancement_id === record.enhancement_id}
+                      onSelect={setChosen}
+                    />
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            {chosen ? (
+              <>
+                <Diff original={chosen.original} rewritten={chosen.recipe} />
+                <ChangeLog changes={chosen.change_log} evidenceSources={chosen.evidence_sources} />
+                {chosen.adaptation_notes?.length ? (
+                  <Card style={{ display: "grid", gap: 6 }}>
+                    <SectionTitle>Suggested, but not applied</SectionTitle>
+                    <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+                      {chosen.adaptation_notes.map((note, index) => (
+                        <li key={index} style={{ fontSize: 12.5, color: C.subtext, lineHeight: 1.6 }}>
+                          {note}
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                ) : null}
+                <Checks checks={chosen.checks} />
+                <Decide record={chosen} onDecided={refresh} />
+              </>
+            ) : null}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

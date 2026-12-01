@@ -9,6 +9,7 @@ const ReviewPage = lazy(() => import("../features/review/ReviewPage.jsx"));
 const RecipesPage = lazy(() => import("../features/recipes/RecipesPage.jsx"));
 const AdminPage = lazy(() => import("../features/admin/AdminPage.jsx"));
 const NutritionReview = lazy(() => import("../features/review/NutritionReview.jsx"));
+const EnhancementReview = lazy(() => import("../features/review/EnhancementReview.jsx"));
 
 // The template has its own navigation and no link back to our screens, so
 // anyone who followed the sign-up link - or an old bookmark - was stuck in it
@@ -72,6 +73,7 @@ function Loading() {
 //   #/recipes            the seed recipes, as an index
 //   #/cook/<recipe_id>   the cook screen
 //   #/review/nutrition   whether each recipe's numbers can be right
+//   #/review/enhancements  rewritten recipes from the offline pipeline
 //   #/admin              the rules table and the queue that changes it
 //   #/classic            the earlier template, which still owns signing up
 //
@@ -115,6 +117,8 @@ export default function App() {
     <Suspense fallback={<Loading />}>
       {hash.startsWith("#/review/nutrition") ? (
         <NutritionReview onNavigate={navigate} />
+      ) : hash.startsWith("#/review/enhancements") ? (
+        <EnhancementReview onNavigate={navigate} />
       ) : hash.startsWith("#/admin") ? (
         <AdminPage onNavigate={navigate} />
       ) : hash.startsWith("#/review") ? (
