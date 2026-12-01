@@ -14,6 +14,7 @@
 // summary verdict. The Energy row is the calibration: it is the one nutrient
 // where both a published and a computed value exist, so its ratio measures the
 // accuracy of every nutrient that only exists by computation.
+import { useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { Card, Chip, SectionTitle } from "./bits";
 
@@ -54,6 +55,11 @@ function Line({ label, value, note, tone = C.text }) {
 }
 
 export default function DataTrace({ recipe }) {
+  // Folded shut, because the verdict is the part anyone needs and the chain
+  // under it is nine rows of counts. Shut it still says the one thing that
+  // matters - how far our arithmetic lands from the published figure - so a
+  // reader learns the numbers are uncertain without opening anything.
+  const [open, setOpen] = useState(false);
   const p = recipe.provenance;
   // The fixtures and the recommender payloads carry no provenance, and a
   // screen running on those should say nothing rather than show zeroes.
@@ -68,7 +74,35 @@ export default function DataTrace({ recipe }) {
         Where these numbers come from
       </SectionTitle>
 
-      <div style={{ display: "grid", gap: 9 }}>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        style={{
+          width: "100%",
+          display: "flex",
+          alignItems: "baseline",
+          gap: 8,
+          border: "none",
+          background: "transparent",
+          padding: 0,
+          cursor: "pointer",
+          textAlign: "left",
+        }}
+      >
+        <span style={{ flex: 1, fontSize: 12.5, color: C.subtext, lineHeight: 1.5 }}>
+          Our own arithmetic lands at{" "}
+          <strong style={{ color: v.color, fontWeight: 700 }}>{ratioText}</strong> the published
+          calories {"—"} {v.text}
+        </span>
+        <span aria-hidden="true" style={{ fontSize: 10, color: C.dim }}>
+          {open ? "▴" : "▾"}
+        </span>
+      </button>
+
+      {!open ? null : (
+      <>
+      <div style={{ display: "grid", gap: 9, marginTop: 14 }}>
         <Line
           label="Published by Food.com"
           value={`${p.published_count} nutrients`}
@@ -160,6 +194,8 @@ export default function DataTrace({ recipe }) {
           />
         ) : null}
       </div>
+      </>
+      )}
     </Card>
   );
 }

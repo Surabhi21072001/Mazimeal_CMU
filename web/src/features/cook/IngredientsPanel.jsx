@@ -1,12 +1,7 @@
+import { useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { Card, Chip, SectionTitle } from "./bits";
-
-// 1.5 -> "1.5", 2.0 -> "2", 0.3333 -> "0.33"
-function num(value) {
-  if (value == null) return null;
-  const rounded = Math.round(value * 100) / 100;
-  return String(rounded);
-}
+import { ingredientStory, num, weakWeight } from "./figureStory";
 
 function Stepper({ servings, baseServings, onChange }) {
   const button = (label, next, disabled) => (
@@ -58,20 +53,107 @@ function Stepper({ servings, baseServings, onChange }) {
   );
 }
 
-// What a line's gram weight rests on, when it rests on something weaker than
-// a matched measure. Said per line because the fix is per line: someone has to
-// open the original recipe and read the amount.
-const GRAMS_NOTE = {
-  assumed: "default weight, no measure matched",
-  none: "no weight, excluded from the totals",
-};
+function Row({ item, scale, highlighted }) {
+  const [open, setOpen] = useState(false);
+  const told = ingredientStory(item);
+  const amber = weakWeight(item);
+
+  return (
+    <li
+      style={{
+        padding: highlighted ? "6px 8px" : 0,
+        margin: highlighted ? "-6px -8px" : 0,
+        borderRadius: 10,
+        background: highlighted ? C.accentLight : "transparent",
+        transition: "background 150ms ease",
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        style={{
+          width: "100%",
+          display: "flex",
+          gap: 10,
+          alignItems: "baseline",
+          border: "none",
+          background: "transparent",
+          padding: 0,
+          cursor: told.length ? "pointer" : "default",
+          textAlign: "left",
+        }}
+      >
+        <span
+          aria-hidden="true"
+          title={amber ? "Our weight for this line is a weaker guess than the others" : undefined}
+          style={{
+            marginTop: 6,
+            width: 8,
+            height: 8,
+            borderRadius: "50%",
+            flex: "none",
+            background: item.is_optional ? "transparent" : amber ? C.gold : C.accent,
+            border: item.is_optional ? `1.5px solid ${C.dim}` : "none",
+          }}
+        />
+        <span style={{ flex: 1, fontSize: 14, color: C.text, lineHeight: 1.5 }}>
+          <strong style={{ fontWeight: 600 }}>
+            {num(item.quantity * scale)} {item.unit}
+          </strong>{" "}
+          {item.name}
+          {item.is_optional ? <span style={{ color: C.muted }}> (optional)</span> : null}
+          {item.notes ? (
+            <span style={{ display: "block", color: C.subtext, fontSize: 12.5 }}>{item.notes}</span>
+          ) : null}
+        </span>
+        {item.required_by_rule ? (
+          <span
+            title={`Required by rule ${item.required_by_rule}`}
+            style={{ color: C.gold, fontSize: 13, flex: "none" }}
+          >
+            {"★"}
+          </span>
+        ) : null}
+        {item.grams != null ? (
+          <span style={{ fontSize: 11.5, color: C.muted, flex: "none", fontVariantNumeric: "tabular-nums" }}>
+            {num(item.grams * scale)} g
+          </span>
+        ) : null}
+        {told.length ? (
+          <span aria-hidden="true" style={{ fontSize: 10, color: C.dim, flex: "none" }}>
+            {open ? "▴" : "▾"}
+          </span>
+        ) : null}
+      </button>
+
+      {open && told.length ? (
+        <div
+          style={{
+            margin: "6px 0 2px 18px",
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: C.bg,
+            display: "grid",
+            gap: 5,
+          }}
+        >
+          {told.map((text, index) => (
+            <span key={index} style={{ fontSize: 11.5, color: C.subtext, lineHeight: 1.6 }}>
+              {text}
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </li>
+  );
+}
 
 export default function IngredientsPanel({ recipe, servings, onServingsChange, highlightLineIds = [] }) {
+  const [why, setWhy] = useState(false);
   const base = recipe.servings || 1;
   const scale = servings / base;
-  // Every weight in the database is a guess of one kind or another; the ones
-  // worth naming here are the lines where even the measure was not matched.
-  const weakGrams = recipe.ingredients.filter((i) => GRAMS_NOTE[i.grams_source]).length;
+  const weakLines = recipe.ingredients.filter(weakWeight).length;
 
   return (
     <Card>
@@ -86,75 +168,43 @@ export default function IngredientsPanel({ recipe, servings, onServingsChange, h
       </div>
 
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
-        {recipe.ingredients.map((item) => {
-          const required = Boolean(item.required_by_rule);
-          const highlighted = highlightLineIds.includes(item.line_id);
-          return (
-            <li
-              key={item.line_id}
-              style={{
-                display: "flex",
-                gap: 10,
-                alignItems: "baseline",
-                padding: highlighted ? "6px 8px" : 0,
-                margin: highlighted ? "-6px -8px" : 0,
-                borderRadius: 10,
-                background: highlighted ? C.accentLight : "transparent",
-                transition: "background 150ms ease",
-              }}
-            >
-              <span
-                aria-hidden="true"
-                style={{
-                  marginTop: 6,
-                  width: 8,
-                  height: 8,
-                  borderRadius: "50%",
-                  flex: "none",
-                  background: item.is_optional ? "transparent" : C.accent,
-                  border: item.is_optional ? `1.5px solid ${C.dim}` : "none",
-                }}
-              />
-              <span style={{ flex: 1, fontSize: 14, color: C.text, lineHeight: 1.5 }}>
-                <strong style={{ fontWeight: 600 }}>
-                  {num(item.quantity * scale)} {item.unit}
-                </strong>{" "}
-                {item.name}
-                {item.grams != null ? (
-                  <span style={{ color: C.muted }}> · {num(item.grams * scale)} g</span>
-                ) : null}
-                {item.is_optional ? <span style={{ color: C.muted }}> (optional)</span> : null}
-                {GRAMS_NOTE[item.grams_source] || (item.nutrient_count != null && item.nutrient_count < 28) ? (
-                  <span style={{ display: "block", color: C.gold, fontSize: 11.5 }}>
-                    {GRAMS_NOTE[item.grams_source]}
-                    {GRAMS_NOTE[item.grams_source] && item.nutrient_count < 28 ? " · " : ""}
-                    {item.nutrient_count != null && item.nutrient_count < 28
-                      ? `${item.nutrient_count} of 28 nutrients known`
-                      : ""}
-                  </span>
-                ) : null}
-                {item.notes ? (
-                  <span style={{ display: "block", color: C.subtext, fontSize: 12.5 }}>{item.notes}</span>
-                ) : null}
-              </span>
-              {required ? (
-                <span
-                  title={`Required by rule ${item.required_by_rule}`}
-                  style={{ color: C.gold, fontSize: 13, flex: "none" }}
-                >
-                  ★
-                </span>
-              ) : null}
-            </li>
-          );
-        })}
+        {recipe.ingredients.map((item) => (
+          <Row
+            key={item.line_id}
+            item={item}
+            scale={scale}
+            highlighted={highlightLineIds.includes(item.line_id)}
+          />
+        ))}
       </ul>
 
-      <p style={{ margin: "14px 0 0", fontSize: 11.5, color: C.muted, lineHeight: 1.6 }}>
-        The source gives a bare number and no unit, so each gram weight is that number times a measure our
-        import chose by rule{weakGrams ? `, and ${weakGrams} of these lines not even that` : ""}. The data
-        workstream replaces them with reviewed conversions, and the nutrition panel changes with them.
-      </p>
+      <button
+        type="button"
+        onClick={() => setWhy((value) => !value)}
+        aria-expanded={why}
+        style={{
+          marginTop: 14,
+          border: "none",
+          background: "transparent",
+          padding: 0,
+          color: C.muted,
+          fontSize: 11.5,
+          fontWeight: 600,
+          cursor: "pointer",
+          textAlign: "left",
+        }}
+      >
+        Where the gram weights come from {why ? "▴" : "▾"}
+      </button>
+      {why ? (
+        <p style={{ margin: "6px 0 0", fontSize: 11.5, color: C.muted, lineHeight: 1.65 }}>
+          The source recipe gives a bare number and no unit for every line, so each gram weight is
+          that number times a measure our import chose by rule
+          {weakLines ? `, and ${weakLines} of these lines rest on something weaker still` : ""}. Tap
+          a line to see which. The data workstream replaces these with reviewed conversions, and the
+          nutrition figures change with them.
+        </p>
+      ) : null}
     </Card>
   );
 }

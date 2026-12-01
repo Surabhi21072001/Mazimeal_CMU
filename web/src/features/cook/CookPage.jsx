@@ -365,25 +365,26 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
             <DataTrace recipe={recipe} />
           </div>
 
-          {/* The adjusted recipe sits above the steps rather than in the
-              right-hand column, because what it changes is the steps. */}
-          <div style={{ display: "grid", gap: 18 }}>
-            <AdjustedRecipe adjusted={adjusted} />
-            <StepsPanel
-              recipe={recipe}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-            />
-          </div>
-
-          <AiPanel
-            recipeId={recipe.recipe_id}
-            memberId={member?.member_id || "maya"}
-            payload={suggestions}
-            loading={!suggestions}
-            onRegenerate={regenerate}
-            regenerating={regenerating}
+          <StepsPanel
+            recipe={recipe}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
           />
+
+          {/* The rewrite sits under the panel that explains the recipe rather
+              than above the steps. Opened it is the longest thing on the page,
+              and the steps are what somebody came to read. */}
+          <div style={{ display: "grid", gap: 18, alignContent: "start" }}>
+            <AiPanel
+              recipeId={recipe.recipe_id}
+              memberId={member?.member_id || "maya"}
+              payload={suggestions}
+              loading={!suggestions}
+              onRegenerate={regenerate}
+              regenerating={regenerating}
+            />
+            <AdjustedRecipe adjusted={adjusted} />
+          </div>
         </div>
 
         <Card

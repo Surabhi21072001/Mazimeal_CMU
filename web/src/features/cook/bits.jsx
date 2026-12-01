@@ -75,19 +75,23 @@ export function RuleChip({ rule, showStatus = false }) {
 }
 
 // "measured" vs "estimated" - the distinction the whole project rests on
+// "measured" was the wrong word and it was on the screen for months: nobody
+// measured Food.com's figures either, they were published with the recipe. The
+// honest distinction is who produced the number - the source, or us adding up
+// ingredient weights - so that is what it says now.
 export function SourceTag({ source, confidence }) {
-  const measured = source === "published";
+  const published = source === "published";
   return (
     <Chip
-      color={measured ? C.accent : C.gold}
-      bg={measured ? C.accentLight : C.goldLight}
+      color={published ? C.accent : C.gold}
+      bg={published ? C.accentLight : C.goldLight}
       title={
-        measured
-          ? "Measured value from the recipe dataset"
-          : `Estimated from ingredient weights${confidence ? ` (confidence ${confidence})` : ""}`
+        published
+          ? "Published with the recipe by the source, and used as given"
+          : `Added up from the ingredient weights by us${confidence ? ` (confidence ${confidence})` : ""}`
       }
     >
-      {measured ? "measured" : "estimated"}
+      {published ? "from the source" : "our estimate"}
     </Chip>
   );
 }
