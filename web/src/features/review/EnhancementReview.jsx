@@ -19,7 +19,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { getSession } from "../../shared/services/auth/authStore";
-import AccountMenu from "../../shared/components/AccountMenu";
 import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import { Card, Chip, SectionTitle, SourceLink } from "../cook/bits";
 import { getSeedRecipes } from "../../shared/services/api/client";
@@ -922,9 +921,9 @@ export default function EnhancementReview({ onNavigate }) {
   return (
     <div style={{ minHeight: "100vh", background: C.bg, fontFamily: "Plus Jakarta Sans, sans-serif" }}>
       <style>{RESPONSIVE}</style>
-      <TopNav onNavigate={onNavigate} subtitle="Rewritten recipes, waiting on a person">
-        <AccountMenu />
-      </TopNav>
+      {/* The bar renders the account button itself. Passing another in as a
+          child put two of them in the top right of this screen alone. */}
+      <TopNav onNavigate={onNavigate} subtitle="Rewritten recipes, waiting on a person" />
 
       <main className="enh-wrap">
         <Card style={{ display: "grid", gap: 10 }}>
