@@ -391,7 +391,11 @@ function RunPanel({ onStarted, running }) {
   };
 
   const alreadyRun = ability?.already_run || [];
-  const blocked = !ability?.can_run || running || starting || !recipeId;
+  const waiting = ability?.waiting_for_review || null;
+  // A rewrite waiting for review blocks the button, and the history does not.
+  // One is a question nobody has answered yet; the other is a question whose
+  // answer a better rewrite is allowed to replace.
+  const blocked = !ability?.can_run || running || starting || !recipeId || Boolean(waiting);
 
   return (
     <Card style={{ display: "grid", gap: 12 }}>
@@ -444,7 +448,13 @@ function RunPanel({ onStarted, running }) {
             cursor: blocked ? "default" : "pointer",
           }}
         >
-          {running ? "A run is in progress" : starting ? "Starting…" : "Run the pipeline"}
+          {running
+            ? "A run is in progress"
+            : starting
+              ? "Starting…"
+              : waiting
+                ? "One is waiting for review"
+                : "Run the pipeline"}
         </button>
         {ability?.can_run ? (
           <span style={{ fontSize: 11.5, color: C.subtext }}>
@@ -454,9 +464,19 @@ function RunPanel({ onStarted, running }) {
         ) : null}
       </div>
 
-      {alreadyRun.length ? (
+      {waiting ? (
         <p style={{ margin: 0, fontSize: 12, color: C.navy, background: C.goldLight, padding: "9px 11px", borderRadius: 8, lineHeight: 1.65 }}>
-          <strong>Already rewritten.</strong> This recipe has{" "}
+          <strong>One is already waiting for review.</strong>{" "}
+          {waiting.author.replace("model:", "")} &middot; {waiting.changes} change
+          {waiting.changes === 1 ? "" : "s"}, undecided. Decide it below first {"—"} approving
+          or rejecting both clear the way. Two waiting rewrites of one recipe leave nothing to say
+          which was meant.
+        </p>
+      ) : null}
+
+      {!waiting && alreadyRun.length ? (
+        <p style={{ margin: 0, fontSize: 12, color: C.navy, background: C.skyLight, padding: "9px 11px", borderRadius: 8, lineHeight: 1.65 }}>
+          <strong>Rewritten before.</strong> This recipe has{" "}
           {alreadyRun.map((run, index) => (
             <span key={run.enhancement_id}>
               {index ? ", " : ""}
@@ -464,7 +484,8 @@ function RunPanel({ onStarted, running }) {
               {run.changes === 1 ? "" : "s"} &middot; {run.outcome || "undecided"}
             </span>
           ))}
-          . Running it again spends the budget on a question already answered.
+          . Running it again is a second attempt, not a duplicate: approving the new one replaces
+          the approved one, which stays on record as decided. It costs another press of the budget.
         </p>
       ) : null}
 
@@ -878,6 +899,8 @@ export default function EnhancementReview({ onNavigate }) {
   const [error, setError] = useState(null);
   const [chosen, setChosen] = useState(null);
   const [run, setRun] = useState(null);
+  // The last decision made on this screen, so the page can say what it did.
+  const [outcome, setOutcome] = useState(null);
 
   const load = useCallback(() => {
     enhancementQueue()
@@ -905,6 +928,16 @@ export default function EnhancementReview({ onNavigate }) {
   const refresh = (record) => {
     setChosen(record);
     load();
+  };
+
+  const decided = (record) => {
+    setOutcome(record);
+    refresh(record);
+  };
+
+  const choose = (record) => {
+    setOutcome(null);
+    setChosen(record);
   };
 
   // A finished run puts a rewrite in the queue, so reload to have it there to
@@ -964,6 +997,28 @@ export default function EnhancementReview({ onNavigate }) {
               </Card>
             ) : null}
 
+            {/* Said here and not in the panel the decision was made in: that
+                panel is gone by the time the answer arrives, because deciding
+                refreshes the queue and the rewrite leaves it. */}
+            {outcome ? (
+              <Card style={{ background: C.accentLight, border: "none" }}>
+                <p style={{ margin: 0, fontSize: 12.5, color: C.accentDark, lineHeight: 1.7 }}>
+                  <strong>
+                    {outcome.review.outcome === "applied" ? "Approved" : "Rejected"}.
+                  </strong>{" "}
+                  {outcome.review.outcome === "applied"
+                    ? `${outcome.applied_changes.length} change${outcome.applied_changes.length === 1 ? "" : "s"} now reach a cook.`
+                    : "Nothing from it reaches a cook."}
+                  {outcome.replaced?.length
+                    ? ` It replaced the rewrite approved before it, which stays on record as
+                       approved by whoever approved it. This recipe can be run again.`
+                    : outcome.review.outcome === "applied"
+                      ? " This recipe can be run again, and approving the next rewrite would replace this one."
+                      : " This recipe can be run again."}
+                </p>
+              </Card>
+            ) : null}
+
             <Card style={{ display: "grid", gap: 8 }}>
               <SectionTitle right={pending ? <Chip color={C.subtext}>{pending.length}</Chip> : null}>
                 Waiting for a decision
@@ -981,7 +1036,7 @@ export default function EnhancementReview({ onNavigate }) {
                       key={record.enhancement_id}
                       record={record}
                       selected={chosen?.enhancement_id === record.enhancement_id}
-                      onSelect={setChosen}
+                      onSelect={choose}
                     />
                   ))}
                 </div>
@@ -989,7 +1044,7 @@ export default function EnhancementReview({ onNavigate }) {
             </Card>
 
             {chosen ? (
-              <Detail key={chosen.enhancement_id} record={chosen} onDecided={refresh} />
+              <Detail key={chosen.enhancement_id} record={chosen} onDecided={decided} />
             ) : null}
           </>
         )}

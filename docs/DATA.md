@@ -307,6 +307,102 @@ which means the `derived` nutrition figures for that recipe are soft. They are
 labelled `derived` with confidence 0.6 on screen for this reason. Published
 figures from Food.com cover all 400 recipes and are unaffected.
 
+See the section below for how this fits with the other two unit problems; they
+are usually discussed as one and they are not one.
+
+---
+
+## The unit problem is three problems
+
+Asked why a nutrition figure is wrong, it is tempting to answer "the units are
+off". Three separate things are off, they fail in different ways, and only one
+of them can be fixed from the data we hold. Anyone writing about this - a
+report, a handover, a bug - should say which one they mean.
+
+### Layer 1: the source has no units at all
+
+`recipe_ingredients.unit` holds two values across all 3063 rows:
+
+```sql
+SELECT unit, count(*) FROM recipe_ingredients GROUP BY 1;
+--  unit     | 2927
+--  portion  |  136
+```
+
+Neither is a unit. The Food.com dataset gives each recipe **two lists** - a
+list of bare numbers and a list of ingredient names - and no unit anywhere. So
+`'unit'` is a placeholder meaning *this line had a number*, and `'portion'`
+means *this line had no number either*. `2 olive oil` could be two teaspoons or
+two cups; the dataset does not say and never did.
+
+This is not imprecision. It is a column the source does not have, and no amount
+of care with our own data recovers it.
+
+### Layer 2: we choose the measure by rule, from the ingredient's name
+
+`scripts/ingredient_grams.py` picks one household measure per ingredient:
+spices `tsp`, oils `tbsp`, flour and liquids `cup`, eggs and produce `each`,
+meat `lb`, plus a hand-written override table (`garlic` -> `clove`, `bacon` ->
+`slice`, `tomato paste` -> `tbsp`). It then reads that measure's gram weight
+out of USDA SR Legacy's `food_portion.csv`, falling back to a constant per USDA
+category when USDA has no weight for it.
+
+```sql
+SELECT measure, count(*) FROM recipe_ingredients GROUP BY 1 ORDER BY 2 DESC;
+--  cup 889 | tsp 857 | each 536 | tbsp 491 | clove 97
+--  lb 83   | can 55  | slice 30 | oz 20    | (null) 5
+```
+
+Two things to know about this layer. It is a guess, and `grams_source` says how
+good a guess: `measure` (2922 lines) matched a measure, `assumed` (136) matched
+nothing and took a default weight, `none` (5) got no weight and contributes
+nothing to any total. And the measure is chosen **per ingredient name, not per
+recipe line**, so olive oil is a tablespoon in all 400 recipes whatever the
+dish is doing with it.
+
+**This is the layer that can be fixed.** `schema/seed/ingredient_measures.csv`
+exists to be reviewed by a person; correct the odd ones, rerun the script, and
+the nutrition figures move with them.
+
+### Layer 3: the number may belong to a different ingredient
+
+Section 5 above. This is the one that is usually meant by "the units are
+wrong", and it is not about units:
+
+```sql
+SELECT every_aligned, count(*) FROM (
+  SELECT recipe_id, bool_and(coalesce(quantity_aligned, false)) AS every_aligned
+  FROM recipe_ingredients GROUP BY recipe_id) t GROUP BY 1;
+--  false | 286        -- 71% of recipes
+--  true  | 114
+```
+
+`scripts/import_foodcom.py` marks **every line of a recipe** misaligned as soon
+as the two source lists differ in length, because it cannot tell which line the
+drift started at. So `17 of 17` on the falafel does not mean seventeen lines
+are known wrong; it means no line of that recipe can be vouched for.
+
+**This cannot be fixed from this dataset.** The alignment information is not in
+it. Recovering it means re-parsing the original recipe text or doing it by
+hand.
+
+### What this costs, measured
+
+Energy is the only nutrient where Food.com publishes a figure *and* we can
+compute one, so it is the only check that exists. On the falafel:
+
+| | |
+|---|---|
+| published | 464.2 kcal |
+| computed from ingredients | 183.4 kcal |
+| ratio | **0.40x** |
+
+The five nutrients on that recipe which exist only by computation - iron,
+vitamin C, calcium, zinc, folate - go through the same three layers, so they
+are likely low by roughly as much, and **nothing can catch it**: there is no
+published value for them to disagree with. The cook screen says this on each
+figure rather than leaving a reader to infer it.
+
 ---
 
 ## How to tag an ingredient

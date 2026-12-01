@@ -114,6 +114,17 @@ def capability(recipe_id: str | None = None) -> dict:
     }
     if recipe_id:
         state["recipe_id"] = recipe_id
+        history = enhancements.for_recipe(recipe_id)
+        # A rewrite still waiting for review is the one thing that stops a run,
+        # so the screen gets it as its own field rather than having to work it
+        # out of the history.
+        waiting = next((r for r in history if r["review"]["outcome"] is None), None)
+        state["waiting_for_review"] = None if waiting is None else {
+            "enhancement_id": waiting["enhancement_id"],
+            "author": waiting["author"],
+            "created_at": waiting["created_at"],
+            "changes": len(waiting["change_log"]),
+        }
         state["already_run"] = [
             {
                 "enhancement_id": record["enhancement_id"],
@@ -122,7 +133,7 @@ def capability(recipe_id: str | None = None) -> dict:
                 "outcome": record["review"]["outcome"],
                 "changes": len(record["change_log"]),
             }
-            for record in enhancements.for_recipe(recipe_id)
+            for record in history
         ]
     return state
 
@@ -133,6 +144,25 @@ def _busy_recipe() -> str | None:
             if run["status"] in ("queued", "running"):
                 return run["recipe_id"]
     return None
+
+
+def _refuse_if_busy(held: bool = False) -> None:
+    """Raise 409 when a run is already in flight. `held` when _lock is ours."""
+    def look():
+        return next((r for r in _runs.values() if r["status"] in ("queued", "running")), None)
+
+    busy = look() if held else None
+    if not held:
+        with _lock:
+            busy = look()
+    if busy:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "already_running", "recipe_id": busy["recipe_id"],
+                    "run_id": busy["run_id"],
+                    "hint": "One run at a time: the host has a tenth of a CPU and the "
+                            "token budget is shared."},
+        )
 
 
 def start(recipe_id: str, requested_by: str) -> dict:
@@ -152,20 +182,39 @@ def start(recipe_id: str, requested_by: str) -> dict:
             detail={"error": "no_model_key",
                     "hint": f"Set {KEY_ENV} on the API host. Rewrites already stored still work without it."},
         )
+    # A clash with another run is decided in memory, so it is decided first: a
+    # 409 for it should not cost a database round trip.
+    _refuse_if_busy()
+
     db_id = _resolve(recipe_id)
     if not db_id:
         raise HTTPException(status_code=404, detail={"error": "unknown_recipe", "recipe_id": recipe_id})
 
+    # Refused here rather than two minutes and 25k tokens later, when the
+    # result would hit the same gate on its way into the queue. A recipe whose
+    # rewrite has been decided - approved or rejected - can be run again; what
+    # cannot happen is two rewrites waiting with nothing to say which is meant.
+    waiting = next(
+        (r for r in enhancements.for_recipe(recipe_id) if r["review"]["outcome"] is None), None
+    )
+    if waiting:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "already_waiting_for_review",
+                "recipe_id": recipe_id,
+                "enhancement_id": waiting["enhancement_id"],
+                "changes": len(waiting["change_log"]),
+                "hint": "This recipe already has a rewrite waiting for review. Decide that one "
+                        "first; approving the next rewrite replaces it rather than competing.",
+            },
+        )
+
     with _lock:
-        busy = next((r for r in _runs.values() if r["status"] in ("queued", "running")), None)
-        if busy:
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "already_running", "recipe_id": busy["recipe_id"],
-                        "run_id": busy["run_id"],
-                        "hint": "One run at a time: the host has a tenth of a CPU and the "
-                                "token budget is shared."},
-            )
+        # Again, and this time holding the lock through the registration: the
+        # read above is not inside it, so another request could have started
+        # one in between.
+        _refuse_if_busy(held=True)
         run_id = str(uuid.uuid4())
         _runs[run_id] = {
             "run_id": run_id,

@@ -29,11 +29,13 @@ HIDDEN = {"needs_review"}
 # Length is deliberately not capped. Capping it while also demanding full
 # coverage is a contradiction, and a 4B model resolves that by dropping a rule
 # rather than compressing - measured, not assumed. The card collapses instead.
+# What keeps it short now is which rules reach it at all: see SUMMARISED.
 SUMMARY_SYSTEM = (
     "You write a short piece of advice telling a home cook what matters about this recipe "
-    "nutritionally. You are given every rule that applies to it. "
-    "Every rule must be mentioned; none may be left out. Write them as connected advice, "
-    "not a list. "
+    "nutritionally. You are given the rules that are about this dish: the ones it does not yet "
+    "follow, and the ones it already gets right. "
+    "Every rule you are given must be mentioned; none may be left out. Write them as connected "
+    "advice, not a list. "
     "Keep every fact; invent nothing; never add a number, a percentage, a duration or a "
     "nutrition claim that is not already there. "
     "Start with the advice itself: no preamble, no greeting, no heading, no quotation marks, "
@@ -134,24 +136,41 @@ def _mentions(summary: str, rule: dict, others: list[dict]) -> bool:
     return any(word[:5] in lowered for word in words)
 
 
+# Which rules the summary is allowed to talk about.
+#
+# Not the advisory ones, which is what this card got wrong for months. The
+# engine marks a rule advisory when it matched the recipe by category but
+# cannot tell whether it is satisfied - "use vinegar with a carbohydrate meal",
+# "offer cast-iron cookware" - so it is generic advice, not a statement about
+# this dish. The falafel matched fifteen of them, and stitching them together
+# produced 1550 characters that opened with garlic and ended with cookware.
+#
+# They are not lost: each one is still its own row in the panel beside this
+# card, where it reads as the aside it is. The card is for the two things that
+# are about this recipe - what to change, and what it already gets right.
+SUMMARISED = ("not_satisfied", "satisfied")
+
+
+def summary_rules(recipe: dict) -> list[dict]:
+    rules = [r for r in recipe.get("matched_rules", []) if r.get("status") in SUMMARISED]
+    rules.sort(key=lambda r: ORDER.get(r.get("status"), 9))
+    return rules
+
+
 def template_summary(recipe: dict) -> dict | None:
     """One line stitched from the rules themselves. The fallback, and the floor."""
-    rules = [r for r in recipe.get("matched_rules", []) if r.get("status") not in HIDDEN]
+    rules = summary_rules(recipe)
     if not rules:
         return None
-    rules.sort(key=lambda r: ORDER.get(r.get("status"), 9))
 
     doing = [r["engine_action"].rstrip(".") for r in rules if r.get("status") == "not_satisfied"]
     already = [r["name"] for r in rules if r.get("status") == "satisfied"]
-    notes = [r["engine_action"].rstrip(".") for r in rules if r.get("status") == "advisory"]
 
     parts = []
     if doing:
         parts.append("Worth doing: " + "; ".join(doing) + ".")
     if already:
         parts.append("Already working in your favour: " + "; ".join(already) + ".")
-    if notes:
-        parts.append("While you eat: " + "; ".join(notes) + ".")
 
     return {
         "text": " ".join(parts),
@@ -166,7 +185,7 @@ def local_summary(recipe: dict) -> dict | None:
     if not base:
         return None
 
-    rules = [r for r in recipe.get("matched_rules", []) if r.get("status") not in HIDDEN]
+    rules = summary_rules(recipe)
     listing = "\n".join(
         f"- {r['rule_id']} ({r.get('status')}): {r.get('engine_action')} {r.get('why')}" for r in rules
     )

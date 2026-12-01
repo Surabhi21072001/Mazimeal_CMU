@@ -56,6 +56,7 @@ from app import enhancement_runs, enhancements  # noqa: E402
 
 MIGRATION = (REPO / "schema" / "migrations" / "015_recipe_enhancements.sql").read_text()
 MIGRATION_016 = (REPO / "schema" / "migrations" / "016_enhancement_partial_approval.sql").read_text()
+MIGRATION_017 = (REPO / "schema" / "migrations" / "017_enhancement_supersede.sql").read_text()
 
 ORIGINAL_INGREDIENTS = ["2 unit garlic", "1 unit chickpeas", "0.25 unit of fresh mint"]
 ORIGINAL_STEPS = ["Peel and roughly chop the garlic.", "Fry in batches for 2-3 minutes."]
@@ -150,6 +151,36 @@ class PartialApprovalMigration(unittest.TestCase):
 
 
 # --------------------------------------------- approving some of the changes
+
+
+class SupersedeMigration(unittest.TestCase):
+    def test_it_only_adds(self):
+        self.assertIn("ADD COLUMN IF NOT EXISTS", MIGRATION_017)
+        for forbidden in ("DROP TABLE", "DELETE FROM", "TRUNCATE", "DROP COLUMN"):
+            self.assertNotIn(forbidden, MIGRATION_017)
+
+    def test_it_replaces_the_applied_index_rather_than_leaving_two(self):
+        # Dropping it first is the point: the 015 index has no superseded_at
+        # clause, so leaving it in place would still refuse every replacement.
+        self.assertIn("DROP INDEX IF EXISTS public.uq_re_applied_per_recipe", MIGRATION_017)
+        self.assertIn(
+            "WHERE outcome = 'applied' AND superseded_at IS NULL", MIGRATION_017
+        )
+
+    def test_one_rewrite_waits_per_recipe(self):
+        self.assertIn("uq_re_pending_per_recipe", MIGRATION_017)
+
+    def test_being_superseded_is_null_safe(self):
+        # The same trap 015 and 016 both fell into: outcome is NULL while a
+        # rewrite is undecided, and a CHECK evaluating to NULL passes - so an
+        # undecided row could be marked superseded.
+        self.assertIn("coalesce(outcome, '') = 'applied'", MIGRATION_017)
+
+    def test_a_rewrite_cannot_supersede_itself(self):
+        self.assertIn("superseded_by <> enhancement_id", MIGRATION_017)
+
+    def test_the_two_columns_travel_together(self):
+        self.assertIn("(superseded_at IS NULL) = (superseded_by IS NULL)", MIGRATION_017)
 
 
 class Subset(unittest.TestCase):
@@ -512,9 +543,12 @@ class Behaviour(unittest.TestCase):
     def setUp(self):
         self.recipe_id = str(uuid.uuid4())
         self.connection = psycopg.connect(DSN)
+        # meal_category is NOT NULL on the real table, so it goes in here:
+        # without it every test in this class fails on the insert rather than
+        # on what it is testing, and they all silently skip when no DSN is set.
         self.connection.execute(
-            "INSERT INTO recipes (recipe_id, recipe_name) VALUES (%s, %s)",
-            (self.recipe_id, "Enhancement test recipe"),
+            "INSERT INTO recipes (recipe_id, recipe_name, meal_category) VALUES (%s, %s, %s)",
+            (self.recipe_id, "Enhancement test recipe", "Dinner"),
         )
         self.connection.commit()
         enhancements._connect = lambda: psycopg.connect(DSN)
@@ -574,16 +608,29 @@ class Behaviour(unittest.TestCase):
             enhancements.decide(record["enhancement_id"], "applied", reviewer="someone@example.com")
         self.assertEqual(caught.exception.status_code, 409)
 
-    def test_a_second_approval_of_one_recipe_is_refused(self):
+    def test_only_one_rewrite_of_a_recipe_reaches_a_cook(self):
+        """Two approvals are allowed; two live approved rewrites are not.
+
+        This used to be a refusal, and the refusal was a dead end: decide()
+        writes only a row whose outcome IS NULL, so the 409's advice to reject
+        the approved one first could not be followed. 017 made the first one
+        step aside instead.
+        """
         first = self.upload()
+        enhancements.decide(first["enhancement_id"], "applied", reviewer="jess@example.com")
         second = self.upload(a_file(ingredients=ORIGINAL_INGREDIENTS + ["2 tbsp lemon juice"],
                                     change_log=[{"rule_ids": ["SYN-001"], "text_before": "",
                                                  "text_after": "2 tbsp lemon juice"}]))
-        enhancements.decide(first["enhancement_id"], "applied", reviewer="jess@example.com")
-        with self.assertRaises(HTTPException) as caught:
-            enhancements.decide(second["enhancement_id"], "applied", reviewer="jess@example.com")
-        self.assertEqual(caught.exception.status_code, 409)
-        self.assertEqual(caught.exception.detail["error"], "already_applied")
+        enhancements.decide(second["enhancement_id"], "applied", reviewer="jess@example.com")
+
+        approved = [
+            r for r in enhancements.for_recipe(self.recipe_id)
+            if r["review"]["outcome"] == "applied"
+        ]
+        self.assertEqual(len(approved), 2, "both approvals are on record")
+        live = [r for r in approved if r["superseded"] is None]
+        self.assertEqual(len(live), 1, "only one of them reaches a cook")
+        self.assertEqual(live[0]["enhancement_id"], second["enhancement_id"])
 
     def test_a_decision_with_no_reviewer_on_the_token_is_refused(self):
         record = self.upload()
@@ -661,6 +708,67 @@ class Behaviour(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             enhancements.decide(record["enhancement_id"], "applied", reviewer="jess@example.com", accepted=[])
         self.assertEqual(caught.exception.detail["error"], "nothing_accepted")
+
+    # ------------------------------------------- one waiting, and replacement
+
+    def test_a_second_rewrite_cannot_wait_beside_the_first(self):
+        self.upload()
+        with self.assertRaises(HTTPException) as caught:
+            self.upload()
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(caught.exception.detail["error"], "already_waiting_for_review")
+
+    def test_deciding_the_waiting_one_clears_the_way(self):
+        first = self.upload()
+        enhancements.decide(first["enhancement_id"], "rejected", reviewer="kevin@example.com")
+        second = self.upload()
+        self.assertIsNone(second["review"]["outcome"])
+
+    def test_approving_a_second_rewrite_replaces_the_first(self):
+        first = self.upload()
+        enhancements.decide(first["enhancement_id"], "applied", reviewer="kevin@example.com")
+        second = self.upload()
+        decided = enhancements.decide(second["enhancement_id"], "applied", reviewer="jess@example.com")
+
+        self.assertEqual(decided["replaced"], [first["enhancement_id"]])
+        # One rewrite reaches a cook, and it is the new one.
+        live = enhancements.applied_for(self.recipe_id)
+        self.assertEqual(live["enhancement_id"], second["enhancement_id"])
+
+    def test_a_replaced_rewrite_keeps_the_decision_somebody_made(self):
+        first = self.upload()
+        enhancements.decide(first["enhancement_id"], "applied", reviewer="kevin@example.com")
+        second = self.upload()
+        enhancements.decide(second["enhancement_id"], "applied", reviewer="jess@example.com")
+
+        old = next(
+            r for r in enhancements.for_recipe(self.recipe_id)
+            if r["enhancement_id"] == first["enhancement_id"]
+        )
+        # It was approved, by that person, on that day. A later approval does
+        # not make any of that untrue - it only stops a cook reading it.
+        self.assertEqual(old["review"]["outcome"], "applied")
+        self.assertEqual(old["review"]["reviewer"], "kevin@example.com")
+        self.assertIsNotNone(old["review"]["decided_at"])
+        self.assertIsNotNone(old["superseded"])
+        self.assertEqual(old["superseded"]["by"], second["enhancement_id"])
+
+    def test_a_rejection_replaces_nothing(self):
+        first = self.upload()
+        enhancements.decide(first["enhancement_id"], "applied", reviewer="kevin@example.com")
+        second = self.upload()
+        decided = enhancements.decide(second["enhancement_id"], "rejected", reviewer="jess@example.com")
+
+        self.assertEqual(decided["replaced"], [])
+        live = enhancements.applied_for(self.recipe_id)
+        self.assertEqual(live["enhancement_id"], first["enhancement_id"])
+
+    def test_a_decision_is_still_written_once(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied", reviewer="kevin@example.com")
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.decide(record["enhancement_id"], "rejected", reviewer="jess@example.com")
+        self.assertEqual(caught.exception.detail["error"], "already_decided_or_unknown")
 
     def test_a_file_that_does_not_match_is_never_stored(self):
         with self.assertRaises(HTTPException) as caught:

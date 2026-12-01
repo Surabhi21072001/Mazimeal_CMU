@@ -386,7 +386,8 @@ _COLUMNS = """
     enhancement_id, recipe_id, author, content, source_content, change_log,
     adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
     uploaded_by, created_at, outcome, reviewer, note, decided_at,
-    applied_content, applied_changes, applied_rule_ids
+    applied_content, applied_changes, applied_rule_ids,
+    superseded_at, superseded_by
 """
 
 
@@ -396,6 +397,7 @@ def _row(row, recipe_id: str | None = None) -> dict:
         adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
         uploaded_by, created_at, outcome, reviewer, note, decided_at,
         applied_content, applied_changes, applied_rule_ids,
+        superseded_at, superseded_by,
     ) = row
     return {
         "enhancement_id": str(enhancement_id),
@@ -430,6 +432,13 @@ def _row(row, recipe_id: str | None = None) -> dict:
             "reviewer": reviewer,
             "note": note,
             "decided_at": decided_at.isoformat() if decided_at else None,
+        },
+        # A replaced rewrite keeps its own decision: somebody did approve it,
+        # on that day, and a later approval does not make that untrue. What it
+        # loses is being the one a cook reads.
+        "superseded": None if superseded_at is None else {
+            "at": superseded_at.isoformat(),
+            "by": str(superseded_by),
         },
     }
 
@@ -476,6 +485,30 @@ def upload(recipe_id: str, payload: dict, uploaded_by: str, model: str | None = 
         # Nothing infers it: "model:unknown" is a worse answer than a wrong one
         # only if you believe a guess, so no guess is made.
         author = f"model:{str(file_model or model or 'unknown').split('/')[-1]}"
+
+        # One waiting rewrite per recipe. Two undecided rewrites of one recipe
+        # leave nothing to say which the reviewer meant, and the second is
+        # usually somebody pressing the button again rather than a second
+        # opinion anybody asked for.
+        waiting = conn.execute(
+            "SELECT enhancement_id, author, created_at FROM recipe_enhancements"
+            " WHERE recipe_id = %s AND outcome IS NULL",
+            (db_id,),
+        ).fetchone()
+        if waiting:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "already_waiting_for_review",
+                    "recipe_id": recipe_id,
+                    "enhancement_id": str(waiting[0]),
+                    "author": waiting[1],
+                    "created_at": waiting[2].isoformat(),
+                    "hint": "Decide the rewrite already in the queue, then this one can be made. "
+                            "Approving or rejecting it both clear the way.",
+                },
+            )
+
         row = conn.execute(
             f"""INSERT INTO recipe_enhancements
                     (recipe_id, author, content, source_content, change_log,
@@ -523,7 +556,8 @@ def applied_for(recipe_id: str) -> dict | None:
     db_id = _db_id(recipe_id)
     with _connect() as conn:
         rows = conn.execute(
-            f"SELECT {_COLUMNS} FROM recipe_enhancements WHERE recipe_id = %s AND outcome = %s",
+            f"SELECT {_COLUMNS} FROM recipe_enhancements"
+            f" WHERE recipe_id = %s AND outcome = %s AND superseded_at IS NULL",
             (db_id, APPLIED),
         ).fetchall()
     if not rows:
@@ -612,6 +646,25 @@ def decide(
                 {rule for position in chosen for rule in change_log[position].get("rule_ids") or []}
             )
 
+        # The rewrite a cook currently reads steps down before the new one
+        # takes over, in this transaction and in this order: the unique index
+        # allows one live approved rewrite per recipe, so approving first would
+        # be refused.
+        replaced = []
+        if outcome == APPLIED:
+            replaced = [
+                str(found[0])
+                for found in conn.execute(
+                    """UPDATE recipe_enhancements SET superseded_at = now(), superseded_by = %s
+                         WHERE recipe_id = (SELECT recipe_id FROM recipe_enhancements
+                                             WHERE enhancement_id = %s)
+                           AND enhancement_id <> %s
+                           AND outcome = %s AND superseded_at IS NULL
+                       RETURNING enhancement_id""",
+                    (enhancement_id, enhancement_id, enhancement_id, APPLIED),
+                ).fetchall()
+            ]
+
         try:
             row = conn.execute(
                 f"""UPDATE recipe_enhancements
@@ -623,14 +676,16 @@ def decide(
                  applied_content, applied_changes, applied_rules, enhancement_id),
             ).fetchone()
         except UniqueViolation:
-            # uq_re_applied_per_recipe: this recipe already has an approved
-            # rewrite. Two approved rewrites of one recipe have no defined
-            # winner, so the second is refused rather than silently shadowed.
+            # A backstop now rather than the rule. The statement above stands
+            # the live approved rewrite down, so reaching here means two rows
+            # claim one recipe for a reason this code does not model - which is
+            # exactly when nothing should be written.
             conn.rollback()
             raise HTTPException(
                 status_code=409,
                 detail={"error": "already_applied",
-                        "hint": "Reject the applied rewrite first; one recipe has one approved rewrite."},
+                        "hint": "This recipe already has an approved rewrite that could not be "
+                                "stood down. Nothing was changed."},
             ) from None
         if row is None:
             conn.rollback()
@@ -639,4 +694,6 @@ def decide(
                 detail={"error": "already_decided_or_unknown", "enhancement_id": enhancement_id},
             )
         conn.commit()
-        return _row(row)
+        # Which rewrites this decision replaced, so a screen can say so rather
+        # than leave a reviewer wondering where the old one went.
+        return {**_row(row), "replaced": replaced}
