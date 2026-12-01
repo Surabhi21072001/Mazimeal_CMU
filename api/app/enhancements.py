@@ -241,13 +241,112 @@ def verify(original_ingredients, original_steps, ingredients, steps, change_log,
 
 
 # ---------------------------------------------------------------------------
+# Approving some of a rewrite
+#
+# The applied recipe is rebuilt here from the original and the changes a person
+# chose - never taken from the request. A browser that could post the approved
+# text could post any text and call it approved.
+#
+# A line the model added that no change cites is not applied, because nothing
+# asked for it. The screen marks those lines, so the omission is a visible
+# choice rather than a silent one.
+# ---------------------------------------------------------------------------
+
+def _place(lines: list[str], text: str) -> int | None:
+    """The index of the line this text names: the whole line, else the line containing it."""
+    target = normalize(text)
+    for index, line in enumerate(lines):
+        if normalize(line) == target:
+            return index
+    for index, line in enumerate(lines):
+        if target and target in normalize(line):
+            return index
+    return None
+
+
+def _substitute(line: str, before: str, after: str) -> str:
+    """Replace before with after inside one line, matching however it is spaced."""
+    if normalize(line) == normalize(before):
+        return after
+    # A lambda replacement, because a recipe line can contain a backslash and
+    # re's \g and \1 escapes would read it as a group reference.
+    pattern = re.compile(r"\s+".join(re.escape(word) for word in before.split()), re.IGNORECASE)
+    replaced, count = pattern.subn(lambda _match: after, line, count=1)
+    return replaced if count else line
+
+
+def build_applied(source: dict, uploaded: dict, change_log: list[dict], accepted: list[int]):
+    """The original recipe plus the accepted changes. Returns (content, problems).
+
+    Changes are applied in the order they were recorded, each against the result
+    of the ones before it, so two edits to one line compose instead of racing.
+    A change whose text cannot be found is refused rather than skipped: a
+    partial approval that quietly dropped one of the chosen changes would say
+    the reviewer approved something they did not see.
+    """
+    problems: list[str] = []
+    ingredients = list(source.get("ingredients") or [])
+    steps = list(source.get("steps") or [])
+    uploaded_ingredients = {normalize(line) for line in uploaded.get("ingredients") or []}
+
+    for position in accepted:
+        change = change_log[position]
+        before, after = change.get("text_before", ""), change.get("text_after", "")
+        label = f'change {position + 1} ({", ".join(change.get("rule_ids") or [])})'
+
+        if not before.strip():                                  # an addition
+            # Which list it joins is decided by where the model put it, not guessed.
+            target = ingredients if normalize(after) in uploaded_ingredients else steps
+            target.append(after)
+            continue
+
+        for lines in (ingredients, steps):
+            index = _place(lines, before)
+            if index is None:
+                continue
+            if not after.strip():                               # a removal
+                lines.pop(index)
+            else:
+                lines[index] = _substitute(lines[index], before, after)
+            break
+        else:
+            problems.append(
+                f'{label} edits "{before[:60]}", which is no longer in the recipe. '
+                "Another accepted change may have replaced the same line."
+            )
+
+    if not ingredients or not steps:
+        problems.append("The accepted changes would leave the recipe with no ingredients or no steps.")
+    return {"title": uploaded.get("title"), "ingredients": ingredients, "steps": steps}, problems
+
+
+def read_accepted(change_log: list[dict], accepted) -> list[int]:
+    """The change positions a reviewer chose. None means all of them."""
+    if accepted is None:
+        return list(range(len(change_log)))
+    if not isinstance(accepted, list) or not accepted:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "nothing_accepted",
+                    "hint": "Approving none of the changes is a rejection; send outcome=rejected instead."},
+        )
+    bad = [item for item in accepted if not isinstance(item, int) or not 0 <= item < len(change_log)]
+    if bad:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "unknown_change", "unknown": bad, "changes": len(change_log)},
+        )
+    return sorted(set(accepted))
+
+# ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
 
 _COLUMNS = """
     enhancement_id, recipe_id, author, content, source_content, change_log,
     adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
-    uploaded_by, created_at, outcome, reviewer, note, decided_at
+    uploaded_by, created_at, outcome, reviewer, note, decided_at,
+    applied_content, applied_changes, applied_rule_ids
 """
 
 
@@ -256,6 +355,7 @@ def _row(row, recipe_id: str | None = None) -> dict:
         enhancement_id, db_recipe_id, author, content, source_content, change_log,
         adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
         uploaded_by, created_at, outcome, reviewer, note, decided_at,
+        applied_content, applied_changes, applied_rule_ids,
     ) = row
     return {
         "enhancement_id": str(enhancement_id),
@@ -274,6 +374,11 @@ def _row(row, recipe_id: str | None = None) -> dict:
         "checks": checks or {},
         "uploaded_by": uploaded_by,
         "created_at": created_at.isoformat(),
+        # What the model proposed is `recipe`; what a person approved is `applied`.
+        # A rule in rule_ids but not in applied_rule_ids was proposed and refused.
+        "applied": applied_content,
+        "applied_changes": applied_changes or [],
+        "applied_rule_ids": list(applied_rule_ids or []),
         "review": {
             "outcome": outcome,
             "reviewer": reviewer,
@@ -361,14 +466,37 @@ def for_recipe(recipe_id: str) -> list[dict]:
 
 
 def applied_for(recipe_id: str) -> dict | None:
-    """The one approved rewrite, or None. This is the only one a cook may see."""
+    """The one approved rewrite, or None. This is the only one a cook may see.
+
+    Trimmed on purpose. The full record carries two people's email addresses -
+    who uploaded the file and who approved it - and this endpoint needs no
+    account, so it must not hand them out. It also drops the model's unapproved
+    proposal and the governance reports: a cook reads the recipe that was
+    agreed, and the rest belongs to the review screen.
+    """
     db_id = _db_id(recipe_id)
     with _connect() as conn:
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM recipe_enhancements WHERE recipe_id = %s AND outcome = %s",
             (db_id, APPLIED),
         ).fetchall()
-    return _row(rows[0], recipe_id) if rows else None
+    if not rows:
+        return None
+    full = _row(rows[0], recipe_id)
+    return {
+        "enhancement_id": full["enhancement_id"],
+        "recipe_id": full["recipe_id"],
+        "author": full["author"],
+        "recipe": full["applied"],
+        "original": full["original"],
+        "change_log": full["applied_changes"],
+        "rule_ids": full["applied_rule_ids"],
+        "evidence_sources": full["evidence_sources"],
+        "decided_at": full["review"]["decided_at"],
+        # Said here too, because this is the response a cook screen renders and
+        # the figures beside it are the original recipe's.
+        "nutrition_recomputed": False,
+    }
 
 
 def queue(limit: int = 50) -> list[dict]:
@@ -382,8 +510,19 @@ def queue(limit: int = 50) -> list[dict]:
     return [_row(row) for row in rows]
 
 
-def decide(enhancement_id: str, outcome: str, reviewer: str, note: str | None = None) -> dict:
+def decide(
+    enhancement_id: str,
+    outcome: str,
+    reviewer: str,
+    note: str | None = None,
+    accepted: list[int] | None = None,
+) -> dict:
     """Approve or reject one rewrite. A decision is written once and not revised.
+
+    accepted names the change positions to apply; None means all of them. The
+    recipe a cook will read is rebuilt here from the original and those changes,
+    never taken from the request - a browser that could post the approved text
+    could post any text and call it approved.
 
     Re-deciding is refused rather than overwritten: the row is the record of
     what somebody decided, and a second reviewer who disagrees needs that to
@@ -397,13 +536,41 @@ def decide(enhancement_id: str, outcome: str, reviewer: str, note: str | None = 
     with _connect() as conn:
         from psycopg.errors import UniqueViolation
 
+        applied_content = applied_changes = applied_rules = None
+        if outcome == APPLIED:
+            pending = conn.execute(
+                "SELECT source_content, content, change_log FROM recipe_enhancements"
+                " WHERE enhancement_id = %s AND outcome IS NULL",
+                (enhancement_id,),
+            ).fetchone()
+            if pending is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"error": "already_decided_or_unknown", "enhancement_id": enhancement_id},
+                )
+            source, uploaded, change_log = pending
+            chosen = read_accepted(change_log, accepted)
+            applied, problems = build_applied(source, uploaded, change_log, chosen)
+            if problems:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": "changes_do_not_combine", "problems": problems},
+                )
+            applied_content = json.dumps(applied)
+            applied_changes = json.dumps([change_log[position] for position in chosen])
+            applied_rules = sorted(
+                {rule for position in chosen for rule in change_log[position].get("rule_ids") or []}
+            )
+
         try:
             row = conn.execute(
                 f"""UPDATE recipe_enhancements
-                       SET outcome = %s, reviewer = %s, note = %s, decided_at = now()
+                       SET outcome = %s, reviewer = %s, note = %s, decided_at = now(),
+                           applied_content = %s, applied_changes = %s, applied_rule_ids = %s
                      WHERE enhancement_id = %s AND outcome IS NULL
                  RETURNING {_COLUMNS}""",
-                (outcome, reviewer, (note or "").strip() or None, enhancement_id),
+                (outcome, reviewer, (note or "").strip() or None,
+                 applied_content, applied_changes, applied_rules, enhancement_id),
             ).fetchone()
         except UniqueViolation:
             # uq_re_applied_per_recipe: this recipe already has an approved

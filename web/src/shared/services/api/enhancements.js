@@ -31,10 +31,15 @@ export function enhancementsFor(recipeId) {
 
 // One decision. No reviewer: the server takes it from the token, because an
 // approval is what lets a rewrite reach a cook.
-export function decideEnhancement(enhancementId, outcome, note) {
+//
+// `accepted` is the change positions to apply; leaving it out applies all of
+// them. The recipe a cook ends up reading is rebuilt by the server from the
+// original and these positions - it is never posted from here, because a
+// browser that could post the approved text could post any text.
+export function decideEnhancement(enhancementId, outcome, note, accepted) {
   return call(`/api/review/enhancements/${encodeURIComponent(enhancementId)}/decision`, {
     method: "POST",
-    body: { outcome, note },
+    body: accepted === undefined ? { outcome, note } : { outcome, note, accepted },
   });
 }
 

@@ -159,6 +159,10 @@ class EnhancementDecision(BaseModel):
 
     outcome: str
     note: str | None = None
+    # Which changes to apply, by position in change_log. Left out means all of
+    # them. The first real run proposed four changes to one recipe and one of
+    # them needed refusing, so all-or-nothing would have cost the other three.
+    accepted: list[int] | None = None
 
 
 class NutritionVerdict(BaseModel):
@@ -592,7 +596,8 @@ def enhancement_decide(
     caller: auth.Caller = Depends(auth.admin),
 ):
     record = enhancements.decide(
-        enhancement_id, body.outcome, reviewer=caller.email or caller.user_id, note=body.note
+        enhancement_id, body.outcome, reviewer=caller.email or caller.user_id,
+        note=body.note, accepted=body.accepted,
     )
     return {"enhancement": record, "reviewer": caller.email}
 

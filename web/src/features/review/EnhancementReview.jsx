@@ -45,6 +45,7 @@ function Line({ text, tone }) {
     added: { bg: C.accentLight, color: C.navy, border: C.accent },
     gone: { bg: C.coralLight, color: C.navy, border: C.coral },
     unexplained: { bg: C.goldLight, color: C.navy, border: C.gold },
+    declined: { bg: C.bg, color: C.dim, border: C.border },
   };
   const t = tones[tone];
   return (
@@ -64,10 +65,15 @@ function Line({ text, tone }) {
       {tone === "added" ? <strong style={{ color: C.accent }}>+ </strong> : null}
       {tone === "unexplained" ? <strong style={{ color: C.gold }}>+ </strong> : null}
       {tone === "gone" ? <strong style={{ color: C.coral }}>− </strong> : null}
-      {text}
+      <span style={{ textDecoration: tone === "declined" ? "line-through" : "none" }}>{text}</span>
       {tone === "unexplained" ? (
         <span style={{ display: "block", marginTop: 2, fontSize: 11, color: C.subtext }}>
           added, but no rule asked for it
+        </span>
+      ) : null}
+      {tone === "declined" ? (
+        <span style={{ display: "block", marginTop: 2, fontSize: 11, color: C.dim }}>
+          not applying this one
         </span>
       ) : null}
     </li>
@@ -78,11 +84,25 @@ function Line({ text, tone }) {
 // ids - it is plain strings - so lining a change up against one ingredient row
 // of OUR recipe would mean matching text back onto a row, which is the one
 // fragile step worth avoiding. Two columns need no ids at all.
-export function Diff({ original, rewritten, changes = [] }) {
+export function Diff({ original, rewritten, changes = [], selected }) {
   const originalLines = [...(original?.ingredients || []), ...(original?.steps || [])];
   const rewrittenLines = [...(rewritten?.ingredients || []), ...(rewritten?.steps || [])];
   const originalSet = new Set(originalLines.map(normalize));
   const rewrittenSet = new Set(rewrittenLines.map(normalize));
+
+  // The diff follows the ticks. Unticking a change greys its new line and puts
+  // the line it would have replaced back as kept, so what is about to be
+  // approved is visible before approving it. This matches on text_after and
+  // text_before only - the recipe itself is rebuilt by the server from the
+  // ticked changes, and duplicating that arithmetic here is how the two drift.
+  const isOn = (index) => !selected || selected.has(index);
+  const keyOf = (text) => normalize(text || "");
+  const writtenBy = new Map();
+  const replacedBy = new Map();
+  changes.forEach((change, index) => {
+    if (change.text_after) writtenBy.set(keyOf(change.text_after), index);
+    if (change.text_before) replacedBy.set(keyOf(change.text_before), index);
+  });
 
   // A new line is accounted for when some change says it wrote that line - its
   // text_after IS the line. Containment is not enough: the model added a bare
@@ -90,13 +110,21 @@ export function Diff({ original, rewritten, changes = [] }) {
   // and treating that as an explanation would hide exactly the case worth
   // seeing. The pipeline's C-rules check that every recorded change is real,
   // not that every new line was recorded, so this is the gap a reader covers.
-  const written = new Set(
-    changes.flatMap((change) => (change.text_after ? [normalize(change.text_after)] : []))
-  );
-  const toneFor = (line) => {
+  const rewrittenTone = (line) => {
     const key = normalize(line);
     if (originalSet.has(key)) return "kept";
-    return written.has(key) ? "added" : "unexplained";
+    const index = writtenBy.get(key);
+    if (index === undefined) return "unexplained";
+    return isOn(index) ? "added" : "declined";
+  };
+
+  // An original line only goes away if the change that replaces it is ticked.
+  const originalTone = (line) => {
+    const key = normalize(line);
+    if (rewrittenSet.has(key)) return "kept";
+    const index = replacedBy.get(key);
+    if (index !== undefined && !isOn(index)) return "kept";
+    return "gone";
   };
 
   return (
@@ -110,7 +138,7 @@ export function Diff({ original, rewritten, changes = [] }) {
             <Line
               key={`o${index}`}
               text={line}
-              tone={rewrittenSet.has(normalize(line)) ? "kept" : "gone"}
+              tone={originalTone(line)}
             />
           ))}
         </ul>
@@ -124,7 +152,7 @@ export function Diff({ original, rewritten, changes = [] }) {
             <Line
               key={`r${index}`}
               text={line}
-              tone={toneFor(line)}
+              tone={rewrittenTone(line)}
             />
           ))}
         </ul>
@@ -133,18 +161,48 @@ export function Diff({ original, rewritten, changes = [] }) {
   );
 }
 
-function ChangeLog({ changes, evidenceSources }) {
+// One tick per change, because a rewrite is judged per change. The first real
+// run proposed four and one of them - "rest the batter 30 minutes to develop a
+// mild fermentation (optionally using sourdough)" - needed refusing: 30 minutes
+// ferments nothing, and "optionally" is the hedge the Chef's own instructions
+// forbid. All-or-nothing would have cost the three good changes to refuse it.
+function ChangeLog({ changes, evidenceSources, selected, onToggle }) {
+  const chosen = selected ? selected.size : changes.length;
   return (
     <Card style={{ display: "grid", gap: 12 }}>
-      <SectionTitle right={<Chip color={C.subtext}>{changes.length}</Chip>}>
+      <SectionTitle
+        right={<Chip color={C.subtext}>{selected ? `${chosen} of ${changes.length}` : changes.length}</Chip>}
+      >
         What changed, and which rule asked for it
       </SectionTitle>
+      {selected ? (
+        <p style={{ margin: 0, fontSize: 12, color: C.subtext, lineHeight: 1.65 }}>
+          Untick anything you do not want. The diff above follows the ticks, and the recipe a cook
+          reads is rebuilt from the ones you leave on.
+        </p>
+      ) : null}
       {changes.map((change, index) => (
         <div
           key={index}
-          style={{ display: "grid", gap: 6, paddingBottom: 10, borderBottom: `1px solid ${C.border}` }}
+          style={{
+            display: "grid",
+            gap: 6,
+            paddingBottom: 10,
+            borderBottom: `1px solid ${C.border}`,
+            opacity: selected && !selected.has(index) ? 0.5 : 1,
+          }}
         >
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            {selected ? (
+              <label style={{ display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={selected.has(index)}
+                  onChange={() => onToggle(index)}
+                />
+                <span style={{ fontSize: 11.5, color: C.subtext }}>apply</span>
+              </label>
+            ) : null}
             {(change.rule_ids || []).map((ruleId) => (
               <span key={ruleId} style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
                 <Chip color={C.accent} bg={C.accentLight} border={C.accent}>
@@ -310,7 +368,7 @@ function UploadBox({ onUploaded }) {
   );
 }
 
-function Decide({ record, onDecided }) {
+function Decide({ record, selected, onDecided }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -319,7 +377,12 @@ function Decide({ record, onDecided }) {
     setBusy(true);
     setError(null);
     try {
-      const { enhancement } = await decideEnhancement(record.enhancement_id, outcome, note);
+      const { enhancement } = await decideEnhancement(
+        record.enhancement_id,
+        outcome,
+        note,
+        outcome === "applied" ? [...selected].sort((a, b) => a - b) : undefined,
+      );
       onDecided(enhancement);
     } catch (err) {
       setError(err);
@@ -329,6 +392,8 @@ function Decide({ record, onDecided }) {
   };
 
   if (record.review.outcome) {
+    const applied = record.applied_rule_ids || [];
+    const refused = (record.rule_ids || []).filter((ruleId) => !applied.includes(ruleId));
     return (
       <Card style={{ display: "grid", gap: 6 }}>
         <SectionTitle>Decided</SectionTitle>
@@ -339,16 +404,24 @@ function Decide({ record, onDecided }) {
           by {record.review.reviewer}
           {record.review.note ? ` — ${record.review.note}` : ""}
         </p>
+        {record.review.outcome === "applied" ? (
+          <p style={{ margin: 0, fontSize: 12, color: C.subtext, lineHeight: 1.65 }}>
+            Applied: <strong>{applied.join(", ") || "none"}</strong>
+            {refused.length ? <> &middot; proposed and refused: {refused.join(", ")}</> : null}
+          </p>
+        ) : null}
       </Card>
     );
   }
+
+  const none = selected.size === 0;
 
   return (
     <Card style={{ display: "grid", gap: 10 }}>
       <SectionTitle>Your decision</SectionTitle>
       <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.7 }}>
-        Approving this is what lets a cook see it. One recipe has one approved rewrite, so approving
-        a second needs the first rejected.
+        Approving is what lets a cook see it, and only the ticked changes are applied. One recipe
+        has one approved rewrite, so approving a second needs the first rejected.
       </p>
       <textarea
         value={note}
@@ -368,20 +441,23 @@ function Decide({ record, onDecided }) {
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || none}
+          title={none ? "Tick at least one change, or reject the whole rewrite" : undefined}
           onClick={() => decide("applied")}
           style={{
             padding: "9px 16px",
             borderRadius: 10,
-            border: `1px solid ${C.accent}`,
-            background: busy ? C.bg : C.accent,
-            color: busy ? C.dim : C.white,
+            border: `1px solid ${busy || none ? C.border : C.accent}`,
+            background: busy || none ? C.bg : C.accent,
+            color: busy || none ? C.dim : C.white,
             fontSize: 12.5,
             fontWeight: 700,
-            cursor: busy ? "default" : "pointer",
+            cursor: busy || none ? "default" : "pointer",
           }}
         >
-          Approve, and show it to cooks
+          {none
+            ? "Nothing ticked"
+            : `Apply ${selected.size} change${selected.size === 1 ? "" : "s"}, and show cooks`}
         </button>
         <button
           type="button"
@@ -438,6 +514,56 @@ function QueueRow({ record, selected, onSelect }) {
         uploaded by {record.uploaded_by} · {new Date(record.created_at).toLocaleDateString()}
       </span>
     </button>
+  );
+}
+
+// Everything about one rewrite, and the ticks that decide what gets applied.
+// Its own component so the selection can start as "all of them" without an
+// effect to reset it: the screen mounts this with key={enhancement_id}, so
+// choosing a different rewrite remounts with a fresh set rather than carrying
+// the last one's ticks over.
+function Detail({ record, onDecided }) {
+  const [selected, setSelected] = useState(
+    () => new Set(record.change_log.map((_change, index) => index))
+  );
+  const toggle = (index) =>
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  const undecided = !record.review.outcome;
+
+  return (
+    <>
+      <Diff
+        original={record.original}
+        rewritten={record.recipe}
+        changes={record.change_log}
+        selected={undecided ? selected : undefined}
+      />
+      <ChangeLog
+        changes={record.change_log}
+        evidenceSources={record.evidence_sources}
+        selected={undecided ? selected : undefined}
+        onToggle={toggle}
+      />
+      {record.adaptation_notes?.length ? (
+        <Card style={{ display: "grid", gap: 6 }}>
+          <SectionTitle>Suggested, but not applied</SectionTitle>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+            {record.adaptation_notes.map((note, index) => (
+              <li key={index} style={{ fontSize: 12.5, color: C.subtext, lineHeight: 1.6 }}>
+                {note}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+      <Checks checks={record.checks} />
+      <Decide record={record} selected={selected} onDecided={onDecided} />
+    </>
   );
 }
 
@@ -537,28 +663,7 @@ export default function EnhancementReview({ onNavigate }) {
             </Card>
 
             {chosen ? (
-              <>
-                <Diff
-                  original={chosen.original}
-                  rewritten={chosen.recipe}
-                  changes={chosen.change_log}
-                />
-                <ChangeLog changes={chosen.change_log} evidenceSources={chosen.evidence_sources} />
-                {chosen.adaptation_notes?.length ? (
-                  <Card style={{ display: "grid", gap: 6 }}>
-                    <SectionTitle>Suggested, but not applied</SectionTitle>
-                    <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
-                      {chosen.adaptation_notes.map((note, index) => (
-                        <li key={index} style={{ fontSize: 12.5, color: C.subtext, lineHeight: 1.6 }}>
-                          {note}
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
-                ) : null}
-                <Checks checks={chosen.checks} />
-                <Decide record={chosen} onDecided={refresh} />
-              </>
+              <Detail key={chosen.enhancement_id} record={chosen} onDecided={refresh} />
             ) : null}
           </>
         )}

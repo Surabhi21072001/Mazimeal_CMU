@@ -55,6 +55,7 @@ from fastapi import HTTPException  # noqa: E402
 from app import enhancements  # noqa: E402
 
 MIGRATION = (REPO / "schema" / "migrations" / "015_recipe_enhancements.sql").read_text()
+MIGRATION_016 = (REPO / "schema" / "migrations" / "016_enhancement_partial_approval.sql").read_text()
 
 ORIGINAL_INGREDIENTS = ["2 unit garlic", "1 unit chickpeas", "0.25 unit of fresh mint"]
 ORIGINAL_STEPS = ["Peel and roughly chop the garlic.", "Fry in batches for 2-3 minutes."]
@@ -122,6 +123,120 @@ class MigrationText(unittest.TestCase):
     def test_the_two_outcomes_are_the_ones_the_module_sends(self):
         for outcome in enhancements.OUTCOMES:
             self.assertIn(f"'{outcome}'", MIGRATION)
+
+
+class PartialApprovalMigration(unittest.TestCase):
+    def test_it_only_adds(self):
+        self.assertIn("ADD COLUMN IF NOT EXISTS", MIGRATION_016)
+        for forbidden in ("DROP COLUMN", "DROP TABLE", "DELETE FROM", "TRUNCATE"):
+            self.assertNotIn(forbidden, MIGRATION_016)
+
+    def test_an_approval_carries_the_recipe_it_approved(self):
+        """Otherwise an applied row could have nothing for a cook to read.
+
+        coalesce, not a bare comparison: outcome is NULL while a rewrite is
+        undecided, (NULL = 'applied') is NULL, and a CHECK that evaluates to
+        NULL passes - so the obvious form admitted an undecided row carrying an
+        approved recipe."""
+        self.assertIn(
+            "(coalesce(outcome, '') = 'applied') = (applied_content IS NOT NULL)", MIGRATION_016
+        )
+
+    def test_the_same_null_safe_shape_check(self):
+        self.assertIn("coalesce(jsonb_typeof(applied_content -> 'steps'), '') = 'array'", MIGRATION_016)
+
+    def test_an_approval_of_nothing_is_refused(self):
+        self.assertIn("ck_re_applied_changes", MIGRATION_016)
+
+
+# --------------------------------------------- approving some of the changes
+
+
+class Subset(unittest.TestCase):
+    """The pipeline's first real run proposed four changes to one recipe and one
+    of them needed refusing, so these cover rebuilding the recipe from a subset."""
+
+    SOURCE = {"ingredients": list(ORIGINAL_INGREDIENTS), "steps": list(ORIGINAL_STEPS)}
+    LOG = [
+        {"rule_ids": ["BIO-002"], "text_before": "Peel and roughly chop the garlic.",
+         "text_after": "Crush the garlic and let it rest 10 minutes."},
+        {"rule_ids": ["SYN-001"], "text_before": "", "text_after": "1 tbsp lemon juice"},
+        {"rule_ids": ["BIO-010"], "text_before": "Fry in batches for 2-3 minutes.",
+         "text_after": "Fry in batches for 2-3 minutes; rest the batter 30 minutes first."},
+    ]
+    UPLOADED = {
+        "title": "Falafel",
+        "ingredients": ORIGINAL_INGREDIENTS + ["1 tbsp lemon juice", "breadcrumbs"],
+        "steps": ["Crush the garlic and let it rest 10 minutes.",
+                  "Fry in batches for 2-3 minutes; rest the batter 30 minutes first."],
+    }
+
+    def build(self, accepted):
+        return enhancements.build_applied(self.SOURCE, self.UPLOADED, self.LOG, accepted)
+
+    def test_all_of_them(self):
+        content, problems = self.build([0, 1, 2])
+        self.assertEqual(problems, [])
+        self.assertIn("Crush the garlic and let it rest 10 minutes.", content["steps"])
+        self.assertIn("1 tbsp lemon juice", content["ingredients"])
+
+    def test_an_addition_joins_the_list_the_model_put_it_in(self):
+        content, _ = self.build([1])
+        self.assertIn("1 tbsp lemon juice", content["ingredients"])
+        self.assertNotIn("1 tbsp lemon juice", content["steps"])
+
+    def test_refusing_one_change_keeps_the_others(self):
+        content, problems = self.build([0, 1])
+        self.assertEqual(problems, [])
+        self.assertIn("Crush the garlic and let it rest 10 minutes.", content["steps"])
+        self.assertIn("1 tbsp lemon juice", content["ingredients"])
+        # the refused one is not applied, and the line it would have edited stands
+        self.assertIn("Fry in batches for 2-3 minutes.", content["steps"])
+
+    def test_a_line_the_model_added_with_no_rule_behind_it_is_not_applied(self):
+        """Nothing asked for it, so approving changes does not bring it along.
+        The screen marks those lines so the omission is a visible choice."""
+        content, _ = self.build([0, 1, 2])
+        self.assertNotIn("breadcrumbs", content["ingredients"])
+        self.assertIn("breadcrumbs", self.UPLOADED["ingredients"])
+
+    def test_a_removal_drops_the_line(self):
+        content, problems = enhancements.build_applied(
+            self.SOURCE, self.UPLOADED,
+            [{"rule_ids": ["X"], "text_before": "1 unit chickpeas", "text_after": ""}], [0])
+        self.assertEqual(problems, [])
+        self.assertNotIn("1 unit chickpeas", content["ingredients"])
+
+    def test_a_change_whose_text_is_gone_is_refused_not_skipped(self):
+        """Two changes editing one line: the second cannot be placed, and a
+        partial approval that silently dropped it would say the reviewer
+        approved something they did not see."""
+        log = [
+            {"rule_ids": ["A"], "text_before": "1 unit chickpeas", "text_after": "1 unit cooked chickpeas"},
+            {"rule_ids": ["B"], "text_before": "1 unit chickpeas", "text_after": "2 unit chickpeas"},
+        ]
+        _content, problems = enhancements.build_applied(self.SOURCE, self.UPLOADED, log, [0, 1])
+        self.assertTrue(any("no longer in the recipe" in p for p in problems), problems)
+
+    def test_substitution_ignores_how_a_line_is_spaced(self):
+        content, problems = enhancements.build_applied(
+            {"ingredients": ["2   unit    garlic"], "steps": ["Fry it."]}, self.UPLOADED,
+            [{"rule_ids": ["X"], "text_before": "2 unit garlic", "text_after": "2 unit crushed garlic"}], [0])
+        self.assertEqual(problems, [])
+        self.assertEqual(content["ingredients"], ["2 unit crushed garlic"])
+
+    def test_none_means_every_change(self):
+        self.assertEqual(enhancements.read_accepted(self.LOG, None), [0, 1, 2])
+
+    def test_accepting_nothing_is_a_rejection_not_an_approval(self):
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.read_accepted(self.LOG, [])
+        self.assertEqual(caught.exception.detail["error"], "nothing_accepted")
+
+    def test_a_change_that_does_not_exist_is_refused(self):
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.read_accepted(self.LOG, [0, 7])
+        self.assertEqual(caught.exception.detail["unknown"], [7])
 
 
 # ------------------------------------------------------------------- the shape
@@ -354,6 +469,41 @@ class Behaviour(unittest.TestCase):
         enhancements.decide(record["enhancement_id"], "rejected", reviewer="jess@example.com")
         ids = [row["enhancement_id"] for row in enhancements.queue()]
         self.assertNotIn(record["enhancement_id"], ids)
+
+    def test_a_partial_approval_records_what_was_accepted(self):
+        record = self.upload(a_file(change_log=[
+            {"rule_ids": ["SYN-001"], "text_before": "", "text_after": "1 tbsp lemon juice"},
+            {"rule_ids": ["BIO-002"], "text_before": "Peel and roughly chop the garlic.",
+             "text_after": "Crush the garlic and let it rest 10 minutes."},
+        ], steps=["Crush the garlic and let it rest 10 minutes.", ORIGINAL_STEPS[1]]))
+        decided = enhancements.decide(
+            record["enhancement_id"], "applied", reviewer="jess@example.com", accepted=[0])
+        self.assertEqual(decided["applied_rule_ids"], ["SYN-001"])
+        self.assertEqual(len(decided["applied_changes"]), 1)
+        self.assertIn("1 tbsp lemon juice", decided["applied"]["ingredients"])
+        # the refused change is not applied, and the proposal still records it
+        self.assertIn("Peel and roughly chop the garlic.", decided["applied"]["steps"])
+        self.assertEqual(len(decided["change_log"]), 2)
+
+    def test_a_rejection_stores_no_applied_recipe(self):
+        record = self.upload()
+        decided = enhancements.decide(record["enhancement_id"], "rejected", reviewer="jess@example.com")
+        self.assertIsNone(decided["applied"])
+
+    def test_what_a_cook_reads_is_the_approved_recipe_and_carries_no_emails(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied", reviewer="jess@example.com")
+        public = enhancements.applied_for(self.recipe_id)
+        self.assertIn("1 tbsp lemon juice", public["recipe"]["ingredients"])
+        blob = json.dumps(public)
+        for secret in ("kevin@example.com", "jess@example.com", "uploaded_by", "reviewer", "stage_reports"):
+            self.assertNotIn(secret, blob, f"{secret} must not reach an endpoint that needs no account")
+
+    def test_approving_no_changes_is_refused(self):
+        record = self.upload()
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.decide(record["enhancement_id"], "applied", reviewer="jess@example.com", accepted=[])
+        self.assertEqual(caught.exception.detail["error"], "nothing_accepted")
 
     def test_a_file_that_does_not_match_is_never_stored(self):
         with self.assertRaises(HTTPException) as caught:
