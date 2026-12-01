@@ -31,6 +31,7 @@ import {
   uploadEnhancement,
 } from "../../shared/services/api/enhancements";
 import { normalize } from "./enhancementText";
+import { classify } from "./runOutcome";
 
 const RESPONSIVE = NAV_RESPONSIVE + `
 .enh-wrap { max-width: 1040px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
@@ -546,24 +547,26 @@ function RunProgress({ run, onFinished }) {
     };
   }, [run.run_id, state.status, onFinished]);
 
-  const failed = state.status === "failed";
-  const done = state.status === "done";
+  const { kind, tone, wash, title } = classify(state);
+  const done = kind === "done";
+  const nothing = kind === "nothing";
+  const failed = kind === "failed";
   return (
     <Card style={{ display: "grid", gap: 10 }}>
       <SectionTitle
         right={
-          <Chip color={failed ? C.coral : done ? C.accent : C.subtext} bg={failed ? C.coralLight : done ? C.accentLight : C.bg}>
+          <Chip color={tone} bg={wash}>
             {state.elapsed_seconds}s
           </Chip>
         }
       >
-        {failed ? "The run stopped" : done ? "Rewritten" : `Rewriting ${state.recipe_id}`}
+        {title}
       </SectionTitle>
       <ol style={{ margin: 0, padding: 0, display: "grid", gap: 4 }}>
         {state.stages.map((stage, index) => {
           const number = index + 1;
           const reached = done || number < state.stage_number;
-          const current = !done && !failed && number === state.stage_number;
+          const current = !done && !failed && !nothing && number === state.stage_number;
           return (
             <li
               key={stage}
@@ -592,6 +595,19 @@ function RunProgress({ run, onFinished }) {
           </ul>
         </div>
       ) : null}
+      {nothing ? (
+        <div style={{ background: C.goldLight, borderRadius: 8, padding: "9px 11px", display: "grid", gap: 4 }}>
+          <strong style={{ fontSize: 12.5, color: C.navy }}>
+            The model proposed no changes to this recipe.
+          </strong>
+          <span style={{ fontSize: 12, color: C.subtext, lineHeight: 1.65 }}>
+            Either it judged that the rules it was given are already satisfied here, or its own
+            governance refused every rewrite it drafted. Nothing was stored, because a rewrite
+            identical to the recipe is not a rewrite. This recipe can be run again.
+          </span>
+        </div>
+      ) : null}
+
       {done ? (
         <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.65 }}>
           It is in the queue below, undecided. Nothing reaches a cook until you approve it.

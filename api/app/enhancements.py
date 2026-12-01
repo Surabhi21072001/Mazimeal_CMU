@@ -114,6 +114,17 @@ def _strings(value) -> list[str] | None:
     return [item for item in value]
 
 
+# A rewrite with no changes in it is not a malformed file - it is the pipeline
+# saying this recipe needs nothing, or that its own governance refused every
+# attempt. It still cannot be stored, but a run that ends this way is an answer
+# and the screen should not show it as a breakage. Named here so the run module
+# can recognise it without matching prose of its own.
+NO_CHANGES = (
+    "change_log: empty. The pipeline returns the original recipe with no changes "
+    "when its governance refused every attempt, so there is nothing to review."
+)
+
+
 def read_shape(payload: dict) -> tuple[dict, list[str], list[str], str]:
     """The parts of a pipeline result this API stores, or a 400 naming what is wrong.
 
@@ -147,10 +158,7 @@ def read_shape(payload: dict) -> tuple[dict, list[str], list[str], str]:
         # The pipeline returns the ORIGINAL recipe with an empty change log
         # when its governance rejected every Chef attempt. Storing that would
         # put a "rewrite" on screen identical to the recipe it rewrote.
-        problems.append(
-            "change_log: empty. The pipeline returns the original recipe with no changes "
-            "when its governance refused every attempt, so there is nothing to review."
-        )
+        problems.append(NO_CHANGES)
     for position, change in enumerate(change_log):
         where = f"change_log[{position}]"
         if not isinstance(change, dict):

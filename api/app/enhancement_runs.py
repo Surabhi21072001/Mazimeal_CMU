@@ -59,6 +59,11 @@ MODEL_NAME = "gpt-oss-120b"
 TYPICAL_SECONDS = 130
 TYPICAL_TOKENS = 25_000
 
+# A run that ended because the model proposed nothing, rather than because
+# anything went wrong. `status` stays "failed" - nothing was stored, and the
+# polling and the button both key off that - but the screen reads this instead.
+NO_CHANGES_PROPOSED = "no_changes_proposed"
+
 STAGES = (
     "reading the rules",
     "judging the bioavailability rules",
@@ -311,10 +316,14 @@ def _work(run_id: str, recipe_id: str, db_id: str, requested_by: str) -> None:
     except HTTPException as refused:
         # The commonest one: the Chef's governance refused every attempt, so the
         # pipeline returned the original recipe with an empty change log and
-        # upload declined it. That is a real outcome, not an error - say so.
+        # upload declined it. That is a real outcome, not an error, and it gets
+        # its own key so the screen can show it as one instead of as a breakage.
         detail = refused.detail if isinstance(refused.detail, dict) else {"error": str(refused.detail)}
-        _finish(run_id, status="failed", error=detail.get("error") or "refused",
-                problems=detail.get("problems") or [])
+        problems = detail.get("problems") or []
+        error = detail.get("error") or "refused"
+        if enhancements.NO_CHANGES in problems:
+            error, problems = NO_CHANGES_PROPOSED, []
+        _finish(run_id, status="failed", error=error, problems=problems)
     except Exception as error:
         name = type(error).__name__
         if "RateLimit" in name:

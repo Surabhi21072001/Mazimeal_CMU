@@ -505,6 +505,25 @@ class Runs(unittest.TestCase):
         finally:
             os.environ.pop(enhancement_runs.KEY_ENV, None)
 
+    def test_a_run_that_proposed_nothing_is_told_apart_from_a_breakage(self):
+        """The model finding nothing to change is an answer, not a failure.
+
+        It still cannot be stored - a rewrite identical to the recipe is not a
+        rewrite - so the status stays failed and the polling stops. What it
+        gets is its own error key, so the screen can show it as an outcome
+        rather than in the colour it uses for a rate limit or a bad file.
+        """
+        self.assertEqual(enhancement_runs.NO_CHANGES_PROPOSED, "no_changes_proposed")
+        # The two modules must agree on which refusal this is without either of
+        # them matching prose of its own.
+        self.assertIn("change_log: empty", enhancements.NO_CHANGES)
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.read_shape({
+                "recipe": {"title": "x", "ingredients": ["1 unit garlic"], "steps": ["Chop it."]},
+                "change_log": [],
+            })
+        self.assertEqual(caught.exception.detail["problems"], [enhancements.NO_CHANGES])
+
     def test_the_stages_are_the_pipelines_own(self):
         """Driven one at a time through its public methods, so the progress a
         reviewer watches is where the work is rather than a timer pretending."""
