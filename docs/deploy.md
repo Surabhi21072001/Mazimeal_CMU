@@ -10,8 +10,12 @@ do the deployment, and the things about it that are easy to get wrong.
 | The API and the rules engine | Render | `main`, `render.yaml` blueprint |
 | The database and auth | Supabase | not deployed from git — see [DATA.md](DATA.md) |
 
-AI text is written offline, reviewed, and shipped as data, so no model runs in
-a deployed build and none of these hosts needs a GPU or a model key.
+The suggestion text beside a recipe is written offline, reviewed, and shipped
+as data, so no model is called to produce it and none of these hosts needs a
+GPU. One thing does call a model at request time, and only one: the review
+screen's button that rewrites a recipe. It runs on a hosted API (Groq), it is
+reachable only by a signed-in reviewer, and without a key it disables itself
+rather than failing - see `GPT_OSS_120B_API_KEY` below.
 
 ---
 
@@ -82,8 +86,13 @@ than a function bundle allows. Render's free plan fits, with the caveat that it
 sleeps when idle and the first request after that takes about 30 seconds.
 
 `render.yaml` is a blueprint, so Render applies every variable in it on each
-sync. Only the two marked `sync: false` are typed into the dashboard, because
-they carry the database password.
+sync. Only the ones marked `sync: false` are typed into the dashboard, because
+they carry a credential: the two database strings, and the model key.
+
+The build installs two requirement files, `api/requirements.txt` and
+`pipeline/requirements.txt`. The pipeline is a separate package with its own
+pins because only this host needs both of them, and a version clash between
+them would otherwise surface at deploy time - so CI installs both as well.
 
 | Variable | Set in | What it does |
 |---|---|---|
@@ -91,6 +100,7 @@ they carry the database password.
 | `MAZIMEAL_DSN` | dashboard | the same string under the name the rules engine reads |
 | `SUPABASE_URL` | `render.yaml`, optional | the project root. The API fetches `/auth/v1/.well-known/jwks.json` from it to verify a caller's token. Not sensitive — the browser bundle already carries it. Leave it out and the project is read from `SUPABASE_DB_URL` instead, which has to name the same project anyway |
 | `MAZI_ADMIN_EMAILS` | `render.yaml`, optional | comma-separated, a backstop reviewer list. Reviewers normally live in the `app_admins` table, which the admin screen edits; this one cannot be changed through the API, so it is the way back in if that table is emptied |
+| `GPT_OSS_120B_API_KEY` | dashboard, optional | the Groq key the rewrite pipeline runs on. Unset is a supported state: the run button disables itself and says why, every rewrite already stored still shows, and a reviewer can still upload a file somebody else produced |
 
 `MAZI_ADMIN_EMAILS` lives in the environment rather than in a table on purpose.
 A table the admin screen can edit is a table that whoever reaches the admin
@@ -121,7 +131,19 @@ reviewers come from `app_admins`, whose first row is written by
 ## What does not go live, and why
 
 - **The assistant's question box** is disabled. Answering a free question needs
-  a model at request time, and we are not hosting one. The box says so.
+  a model at request time, and we are not hosting one. The box says so. The
+  rewrite button is different: it calls a hosted API rather than a model we
+  run, it is behind a reviewer account, and one press is about 25k tokens of a
+  daily budget - so it is one recipe at a time, and running a whole batch
+  unattended is deliberately switched off.
+- **Rewriting every recipe in one press**, and approving a rewrite without a
+  person reading it. Both are in the screen and both are disabled, with the
+  reason on them. The first real rewrite proposed resting a falafel batter for
+  30 minutes "to develop a mild fermentation", which ferments nothing and
+  hedges with a word the model's own instructions forbid. Nothing in the
+  pipeline's governance can catch that - it checks accounting and that quoted
+  text is real, not whether a technique is adequate - so a person reads every
+  rewrite.
 - **Regenerate** is hidden for the same reason.
 - **Reviewing** needs a signed-in reviewer, and decisions go to
   `recipe_content_versions` through the API with the reviewer taken from the

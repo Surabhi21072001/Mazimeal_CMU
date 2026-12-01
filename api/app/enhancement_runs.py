@@ -29,14 +29,27 @@ has a daily token budget that two runs would race through twice as fast.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from fastapi import HTTPException
 
 from . import enhancements
 from .supabase_repo import _connect, _resolve
+
+# The pipeline is a top-level package in this repository, beside api/ rather
+# than inside it, and the server is started with `uvicorn --app-dir api`, which
+# puts api/ on the path and not the repository root. So `import pipeline` fails
+# unless the root is added, and it is added here rather than through PYTHONPATH
+# in render.yaml: an env var that has to be right for an import to work is an
+# env var somebody will one day forget, and the failure reads as "the pipeline
+# is not installed" when it is sitting right there.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.append(str(_REPO_ROOT))
 
 KEY_ENV = "GPT_OSS_120B_API_KEY"
 MODEL_NAME = "gpt-oss-120b"

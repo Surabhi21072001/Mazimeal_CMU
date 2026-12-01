@@ -482,6 +482,17 @@ class Runs(unittest.TestCase):
         self.assertIn("synergy", enhancement_runs.STAGES[2])
         self.assertIn("rewriting", enhancement_runs.STAGES[3])
 
+    def test_the_repository_root_is_on_the_path(self):
+        """The pipeline sits beside api/, and the server starts with
+        `uvicorn --app-dir api`, which puts api/ on the path and not the root.
+        Without this the import fails and reads as "not installed" while the
+        package is sitting right there - and an env var that has to be right
+        for an import to work is one somebody will forget."""
+        root = enhancement_runs._REPO_ROOT
+        self.assertTrue((root / "pipeline").is_dir(), f"{root} should contain pipeline/")
+        self.assertTrue((root / "api" / "app").is_dir(), f"{root} should contain api/app/")
+        self.assertIn(str(root), sys.path)
+
     def test_a_missing_pipeline_is_reported_not_raised_at_import(self):
         """The package lives outside this app with its own requirements, so a
         deployment without it must still serve every other endpoint."""

@@ -171,6 +171,36 @@ fire. It belongs to the rules work.
 Migration numbers must stay contiguous and unique; `tests/test_tag_data.py`
 fails otherwise. It already caught two branches both claiming `013`.
 
+### The rewrite pipeline needs a model key, and works without one
+
+`pipeline/` calls a hosted model (gpt-oss-120b on Groq) to rewrite a recipe
+with the bioavailability and synergy rules. It is the one thing in the system
+that calls a model at request time, and it is reachable only from the reviewer
+screen at `#/review/enhancements`.
+
+**Not having a key is a supported state, not a broken one.** With
+`GPT_OSS_120B_API_KEY` unset the run button disables itself and says why, every
+rewrite already stored still shows on the cook screen, and a reviewer can still
+upload a JSON file somebody else produced. So this is not on the critical path:
+whoever inherits this does not need a model account to have a working site, and
+can add one later without touching code.
+
+The key used so far belongs to the pipeline's author, not to this project. A
+new owner wanting the button to work needs their own Groq account.
+
+What a press costs, measured on two real runs: 123 seconds and 9 model calls
+for one recipe, 69 seconds for another, about 25k tokens each. The free budget
+is roughly 10–20 recipes a day, shared with anyone else using the same key.
+
+Running every recipe in one press, and approving a rewrite without a person
+reading it, are both built into the screen and both switched off, with the
+reason written on them. The first real rewrite proposed resting a falafel
+batter 30 minutes "to develop a mild fermentation (optionally using
+sourdough)", which ferments nothing and hedges with a word its own
+instructions forbid. The pipeline's governance cannot catch that - it checks
+accounting and that quoted text is real, not whether a technique is adequate -
+so a person reads every rewrite, change by change.
+
 ### 4. Two endpoints are more open than they should be
 
 | Endpoint | Today | Should be |

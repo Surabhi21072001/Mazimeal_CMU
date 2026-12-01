@@ -90,6 +90,43 @@ from an absence of reviewers.
 touches the rule itself, which belongs to the research database and applies to
 400 other recipes.
 
+### Rewritten recipes — the pipeline's output, and what a person did with it
+
+A rewrite changes the recipe itself rather than adding a tip beside it: the
+garlic crushed before the heat, the lemon juice added and worked into a step.
+It is produced by `pipeline/`, which calls a hosted model, and it is a
+**proposal** until a reviewer approves it — the pipeline has no human stage and
+its governance checks accounting and that quoted text is real, not whether a
+technique is adequate.
+
+Two recipes are kept apart on every row. `recipe` is what the model proposed
+and is never edited; `applied` is what a person approved, rebuilt server-side
+from the original and the changes they ticked. A rule in `rule_ids` but not in
+`applied_rule_ids` was proposed and refused.
+
+| | Endpoint | Auth | Input | Returns |
+|---|---|---|---|---|
+| | `GET /api/recipes/{recipe_id}/enhancement` | open | — | The one approved rewrite, or `null`. **Trimmed**: no email addresses, no unapproved proposal, no governance reports — this route needs no account, and the full record names who uploaded and who approved |
+| 🍽 | `GET /api/review/enhancements` | reviewer | — | `{pending[], reviewer}` — everything still undecided, oldest first |
+| 🍽 | `GET /api/review/enhancements/capability` | reviewer | `?recipe_id=` | Whether a run is possible and why not, what a press costs (~130s, ~25k tokens), what this recipe has already been rewritten by, and the two unattended options with the reason they are off |
+| 🍽 | `POST /api/review/enhancements/{recipe_id}` | reviewer | the pipeline's JSON file | `{enhancement, uploaded_by}`. Verified against this recipe's own rows first: every original line must survive or be named as the text a change replaced, every `text_after` must really be in the rewrite, every `text_before` must really have been in ours, every cited rule must exist. A refusal lists **every** problem, because whoever uploads a file did not write it |
+| 🍽 | `POST /api/review/enhancements/{recipe_id}/run` | reviewer | — | Starts a run and returns a `run_id` at once. One measured run took 123 seconds and another 69, so the screen polls rather than holding a request open. One run at a time |
+| 🍽 | `GET /api/review/enhancements/runs/{run_id}` | reviewer | — | `{status, stage, stage_number, stages[], elapsed_seconds, enhancement_id, error, problems[]}`. The stages are the pipeline's own three, driven one at a time. Progress is kept only while the run happens, so a restarted host answers `unknown_run` — the rewrite itself either reached the queue or did not |
+| 🍽 | `GET /api/review/enhancements/{recipe_id}` | reviewer | — | Every rewrite of one recipe, newest first, decided or not |
+| 🍽 | `POST /api/review/enhancements/{enhancement_id}/decision` | reviewer | `{outcome, note?, accepted?, extras?}` | `outcome` is `applied` or `rejected`. `accepted` is the change positions to apply and `extras` the unattached additions to keep; **left out means all of them**. Approving none of the changes is refused — that is a rejection. No `reviewer` field: an approval is what lets a rewrite reach a cook, so the browser must not name who gave it |
+
+One recipe has at most one approved rewrite, enforced by a partial unique
+index. Approving a second needs the first rejected.
+
+`extras` are lines the rewrite added that no change cites. They are offered
+rather than dropped: the first real run added a bare `breadcrumbs` ingredient,
+and that was right — the source recipe's step 3 used breadcrumbs its ingredient
+list never had.
+
+Nutrition is deliberately **not** verified and the stored `checks` say so. An
+added ingredient changes the figures and nothing recomputes `recipe_nutrition`,
+so the numbers beside a rewrite are the original recipe's.
+
 ### Nutrition review — whether the numbers can be right
 
 | Endpoint | Auth | Input | Returns |

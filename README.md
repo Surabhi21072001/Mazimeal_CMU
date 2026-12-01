@@ -82,6 +82,7 @@ refuses anything else so a test run cannot truncate the shared one.
 | `#/cook/<recipe_id>` | The recipe: ingredients, nutrition, steps, and the rules that apply |
 | `#/review` | Reviewer screen: approve, edit or reject the generated text per recipe |
 | `#/review/nutrition` | Whether each recipe's numbers can be right |
+| `#/review/enhancements` | AI-rewritten recipes. Press a button for one recipe, watch the pipeline run, then approve or refuse each change against the original |
 | `#/admin` | The rules table, the code vocabulary, and the queue that changes them |
 | `#/classic` | The original team's app shell, which still owns signing up |
 

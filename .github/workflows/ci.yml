@@ -52,8 +52,15 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -r api/requirements.txt -r requirements-dev.txt
+      # Both requirement files, because the API host installs both and a
+      # version clash between them would otherwise only show up at deploy
+      # time. dspy wants pydantic>=2.11 and this is what proves ours agrees.
+      - run: pip install -r api/requirements.txt -r pipeline/requirements.txt -r requirements-dev.txt
       - run: python -m pytest tests -q
+      # The pipeline's own suite, in this repository's environment. It is
+      # another workstream's code and we do not change it, but the API imports
+      # it now, so a break in it is a break in ours.
+      - run: python -m pytest pipeline/tests -q
 
   # Runs only once DDL files land in schema/.
   schema:

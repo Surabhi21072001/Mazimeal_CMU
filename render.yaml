@@ -13,7 +13,10 @@ services:
     plan: free
     region: oregon # same coast as the Supabase project (us-west-2)
     branch: main
-    buildCommand: pip install -r api/requirements.txt
+    # Both: the API, and the rewrite pipeline its review screen can run. The
+    # pipeline keeps its own requirements file because only the deployed host
+    # needs both of them - a local checkout may want neither.
+    buildCommand: pip install -r api/requirements.txt -r pipeline/requirements.txt
     startCommand: uvicorn app.main:app --app-dir api --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
@@ -57,6 +60,16 @@ services:
       # served as data; this makes the API say so rather than pretend.
       - key: MAZI_PROVIDER
         value: template
+
+      # The Groq key the rewrite pipeline runs on. Typed into the dashboard,
+      # never here: it is a credential, and a blueprint is in git.
+      #
+      # Leaving it unset is a supported state, not a broken one. The run button
+      # disables itself and says so, every rewrite already stored still shows,
+      # and a reviewer can still upload a file somebody else produced. Whoever
+      # inherits this does not need a model account to have a working site.
+      - key: GPT_OSS_120B_API_KEY
+        sync: false
 
       # Add the Vercel URL once it exists, comma separated.
       - key: MAZI_CORS_ORIGINS

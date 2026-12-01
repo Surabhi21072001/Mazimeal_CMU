@@ -1,7 +1,12 @@
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 httpx==0.28.1
-pydantic==2.10.4
+# 2.11 or newer, because the rewrite pipeline (pipeline/requirements.txt) is
+# installed beside this on the API host and dspy requires pydantic>=2.11. This
+# was pinned at 2.10.4, which read as "the two cannot share a process" - they
+# can: fastapi 0.115.6 allows anything under 3.0, and this repository's suite,
+# the enhancement suite and the pipeline's own 78 tests all pass at 2.14.4.
+pydantic==2.14.4
 # The rules engine (scripts/) talks to Postgres directly; one process serves both.
 psycopg[binary]==3.2.3
 # Verifying the Supabase JWT on admin and review writes. The project signs
