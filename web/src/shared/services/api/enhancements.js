@@ -36,10 +36,13 @@ export function enhancementsFor(recipeId) {
 // them. The recipe a cook ends up reading is rebuilt by the server from the
 // original and these positions - it is never posted from here, because a
 // browser that could post the approved text could post any text.
-export function decideEnhancement(enhancementId, outcome, note, accepted) {
+export function decideEnhancement(enhancementId, outcome, note, accepted, extras) {
+  const body = { outcome, note };
+  if (accepted !== undefined) body.accepted = accepted;
+  if (extras !== undefined) body.extras = extras;
   return call(`/api/review/enhancements/${encodeURIComponent(enhancementId)}/decision`, {
     method: "POST",
-    body: accepted === undefined ? { outcome, note } : { outcome, note, accepted },
+    body,
   });
 }
 

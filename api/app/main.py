@@ -163,6 +163,11 @@ class EnhancementDecision(BaseModel):
     # them. The first real run proposed four changes to one recipe and one of
     # them needed refusing, so all-or-nothing would have cost the other three.
     accepted: list[int] | None = None
+    # Which lines the rewrite added without a rule asking to keep. Left out
+    # means all of them: an addition the model made usually has a reason - the
+    # first real run added a breadcrumbs line the recipe's own steps used - so
+    # a person decides rather than a rule dropping it.
+    extras: list[int] | None = None
 
 
 class NutritionVerdict(BaseModel):
@@ -597,7 +602,7 @@ def enhancement_decide(
 ):
     record = enhancements.decide(
         enhancement_id, body.outcome, reviewer=caller.email or caller.user_id,
-        note=body.note, accepted=body.accepted,
+        note=body.note, accepted=body.accepted, extras=body.extras,
     )
     return {"enhancement": record, "reviewer": caller.email}
 

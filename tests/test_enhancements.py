@@ -193,12 +193,52 @@ class Subset(unittest.TestCase):
         # the refused one is not applied, and the line it would have edited stands
         self.assertIn("Fry in batches for 2-3 minutes.", content["steps"])
 
-    def test_a_line_the_model_added_with_no_rule_behind_it_is_not_applied(self):
-        """Nothing asked for it, so approving changes does not bring it along.
-        The screen marks those lines so the omission is a visible choice."""
-        content, _ = self.build([0, 1, 2])
+    def test_a_line_added_with_no_rule_behind_it_is_offered_not_dropped(self):
+        """A model that adds an ingredient usually has a reason, and the one real
+        case was right: the recipe's step 3 used breadcrumbs its ingredient list
+        never had. So it is the reviewer's to keep, not a rule's to drop."""
+        extras = enhancements.unattached_additions(self.SOURCE, self.UPLOADED, self.LOG)
+        self.assertEqual([e["text"] for e in extras], ["breadcrumbs"])
+        self.assertEqual(extras[0]["field"], "ingredients")
+
+    def test_an_addition_a_change_wrote_is_not_offered_as_an_extra(self):
+        extras = enhancements.unattached_additions(self.SOURCE, self.UPLOADED, self.LOG)
+        self.assertNotIn("1 tbsp lemon juice", [e["text"] for e in extras])
+
+    def test_a_word_inside_a_rewritten_step_does_not_explain_an_ingredient_line(self):
+        """Containment is not enough. "breadcrumbs" also appears inside a
+        rewritten step, and reading that as an explanation would hide the one
+        case worth seeing."""
+        log = self.LOG + [{"rule_ids": ["Z"], "text_before": "Fry it.",
+                           "text_after": "Add breadcrumbs and fry it."}]
+        extras = enhancements.unattached_additions(self.SOURCE, self.UPLOADED, log)
+        self.assertIn("breadcrumbs", [e["text"] for e in extras])
+
+    def test_keeping_an_extra_puts_it_in_the_applied_recipe(self):
+        content, problems = enhancements.build_applied(
+            self.SOURCE, self.UPLOADED, self.LOG, [0, 1, 2], [0])
+        self.assertEqual(problems, [])
+        self.assertIn("breadcrumbs", content["ingredients"])
+
+    def test_dropping_an_extra_leaves_it_out(self):
+        content, problems = enhancements.build_applied(
+            self.SOURCE, self.UPLOADED, self.LOG, [0, 1, 2], [])
+        self.assertEqual(problems, [])
         self.assertNotIn("breadcrumbs", content["ingredients"])
-        self.assertIn("breadcrumbs", self.UPLOADED["ingredients"])
+
+    def test_extras_default_to_kept(self):
+        """None means all of them, the same as for changes."""
+        self.assertEqual(enhancements.read_positions(1, None, "addition", allow_empty=True), [0])
+
+    def test_keeping_no_extras_is_allowed_but_accepting_no_changes_is_not(self):
+        self.assertEqual(enhancements.read_positions(2, [], "addition", allow_empty=True), [])
+        with self.assertRaises(HTTPException):
+            enhancements.read_positions(2, [], "change", allow_empty=False)
+
+    def test_an_extra_that_does_not_exist_is_refused(self):
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.read_positions(1, [0, 4], "addition", allow_empty=True)
+        self.assertEqual(caught.exception.detail["unknown"], [4])
 
     def test_a_removal_drops_the_line(self):
         content, problems = enhancements.build_applied(
@@ -484,6 +524,28 @@ class Behaviour(unittest.TestCase):
         # the refused change is not applied, and the proposal still records it
         self.assertIn("Peel and roughly chop the garlic.", decided["applied"]["steps"])
         self.assertEqual(len(decided["change_log"]), 2)
+
+    def test_an_unattached_addition_can_be_kept_or_dropped(self):
+        payload = a_file(
+            ingredients=ORIGINAL_INGREDIENTS + ["1 tbsp lemon juice", "breadcrumbs"])
+        record = self.upload(payload)
+        self.assertEqual([e["text"] for e in record["unattached"]], ["breadcrumbs"])
+        decided = enhancements.decide(
+            record["enhancement_id"], "applied", reviewer="jess@example.com", extras=[])
+        self.assertNotIn("breadcrumbs", decided["applied"]["ingredients"])
+
+        other = self.upload(payload := a_file(
+            ingredients=ORIGINAL_INGREDIENTS + ["2 tbsp lemon juice", "breadcrumbs"],
+            change_log=[{"rule_ids": ["SYN-001"], "text_before": "", "text_after": "2 tbsp lemon juice"}]))
+        kept = enhancements.decide(
+            other["enhancement_id"], "rejected", reviewer="jess@example.com")
+        self.assertIsNone(kept["applied"])
+
+    def test_approving_everything_keeps_the_unattached_additions(self):
+        record = self.upload(a_file(
+            ingredients=ORIGINAL_INGREDIENTS + ["1 tbsp lemon juice", "breadcrumbs"]))
+        decided = enhancements.decide(record["enhancement_id"], "applied", reviewer="jess@example.com")
+        self.assertIn("breadcrumbs", decided["applied"]["ingredients"])
 
     def test_a_rejection_stores_no_applied_recipe(self):
         record = self.upload()

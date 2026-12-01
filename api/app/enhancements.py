@@ -275,7 +275,33 @@ def _substitute(line: str, before: str, after: str) -> str:
     return replaced if count else line
 
 
-def build_applied(source: dict, uploaded: dict, change_log: list[dict], accepted: list[int]):
+def unattached_additions(source: dict, uploaded: dict, change_log: list[dict]) -> list[dict]:
+    """Lines the rewrite added that no change cites, as their own reviewable items.
+
+    The Chef's C-rules check that every recorded change is real, not that every
+    new line was recorded, so a line can arrive with no rule behind it. The
+    first real run added a bare "breadcrumbs" ingredient - and that was right:
+    the source recipe's step 3 uses breadcrumbs its ingredient list never had.
+    So these are not dropped and not applied silently either. They are offered
+    to the reviewer the same way a change is, and the screen marks them.
+
+    Accounted for means a change's text_after IS the line. Containment is not
+    enough: "breadcrumbs" also appears inside a rewritten step, and reading
+    that as an explanation would hide the one case worth seeing.
+    """
+    original = {normalize(line) for line in (source.get("ingredients") or []) + (source.get("steps") or [])}
+    written = {normalize(c["text_after"]) for c in change_log if c.get("text_after", "").strip()}
+    extras = []
+    for field in ("ingredients", "steps"):
+        for line in uploaded.get(field) or []:
+            key = normalize(line)
+            if key and key not in original and key not in written:
+                extras.append({"text": line, "field": field})
+    return extras
+
+
+def build_applied(source: dict, uploaded: dict, change_log: list[dict], accepted: list[int],
+                  extras: list[int] | None = None):
     """The original recipe plus the accepted changes. Returns (content, problems).
 
     Changes are applied in the order they were recorded, each against the result
@@ -315,28 +341,42 @@ def build_applied(source: dict, uploaded: dict, change_log: list[dict], accepted
                 "Another accepted change may have replaced the same line."
             )
 
+    # Added lines no change cites, where the reviewer chose to keep them. They
+    # go in last so an edit above cannot move the line they were matched against.
+    available = unattached_additions(source, uploaded, change_log)
+    for position in extras or []:
+        extra = available[position]
+        (ingredients if extra["field"] == "ingredients" else steps).append(extra["text"])
+
     if not ingredients or not steps:
         problems.append("The accepted changes would leave the recipe with no ingredients or no steps.")
     return {"title": uploaded.get("title"), "ingredients": ingredients, "steps": steps}, problems
 
 
-def read_accepted(change_log: list[dict], accepted) -> list[int]:
-    """The change positions a reviewer chose. None means all of them."""
-    if accepted is None:
-        return list(range(len(change_log)))
-    if not isinstance(accepted, list) or not accepted:
+def read_positions(count: int, chosen, what: str, allow_empty: bool) -> list[int]:
+    """The positions a reviewer chose out of `count` items. None means all of them."""
+    if chosen is None:
+        return list(range(count))
+    if not isinstance(chosen, list):
+        raise HTTPException(status_code=400, detail={"error": f"bad_{what}"})
+    if not chosen and not allow_empty:
         raise HTTPException(
             status_code=400,
             detail={"error": "nothing_accepted",
                     "hint": "Approving none of the changes is a rejection; send outcome=rejected instead."},
         )
-    bad = [item for item in accepted if not isinstance(item, int) or not 0 <= item < len(change_log)]
+    bad = [item for item in chosen if not isinstance(item, int) or not 0 <= item < count]
     if bad:
         raise HTTPException(
             status_code=400,
-            detail={"error": "unknown_change", "unknown": bad, "changes": len(change_log)},
+            detail={"error": f"unknown_{what}", "unknown": bad, "available": count},
         )
-    return sorted(set(accepted))
+    return sorted(set(chosen))
+
+
+def read_accepted(change_log: list[dict], accepted) -> list[int]:
+    """The change positions a reviewer chose. None means all of them."""
+    return read_positions(len(change_log), accepted, "change", allow_empty=False)
 
 # ---------------------------------------------------------------------------
 # Storage
@@ -374,8 +414,14 @@ def _row(row, recipe_id: str | None = None) -> dict:
         "checks": checks or {},
         "uploaded_by": uploaded_by,
         "created_at": created_at.isoformat(),
+        # Lines the rewrite added that no change cites. Offered to the reviewer
+        # as their own items rather than dropped: the first real run added a
+        # bare "breadcrumbs" ingredient the source recipe's steps already used.
+        "unattached": unattached_additions(source_content, content, change_log or []),
         # What the model proposed is `recipe`; what a person approved is `applied`.
         # A rule in rule_ids but not in applied_rule_ids was proposed and refused.
+        # Which unattached additions were kept is readable off applied_content
+        # itself, so it gets no column of its own.
         "applied": applied_content,
         "applied_changes": applied_changes or [],
         "applied_rule_ids": list(applied_rule_ids or []),
@@ -516,10 +562,12 @@ def decide(
     reviewer: str,
     note: str | None = None,
     accepted: list[int] | None = None,
+    extras: list[int] | None = None,
 ) -> dict:
     """Approve or reject one rewrite. A decision is written once and not revised.
 
-    accepted names the change positions to apply; None means all of them. The
+    accepted names the change positions to apply and extras the unattached
+    additions to keep; None means all of them in both cases. The
     recipe a cook will read is rebuilt here from the original and those changes,
     never taken from the request - a browser that could post the approved text
     could post any text and call it approved.
@@ -550,7 +598,9 @@ def decide(
                 )
             source, uploaded, change_log = pending
             chosen = read_accepted(change_log, accepted)
-            applied, problems = build_applied(source, uploaded, change_log, chosen)
+            available = unattached_additions(source, uploaded, change_log)
+            kept = read_positions(len(available), extras, "addition", allow_empty=True)
+            applied, problems = build_applied(source, uploaded, change_log, chosen, kept)
             if problems:
                 raise HTTPException(
                     status_code=400,

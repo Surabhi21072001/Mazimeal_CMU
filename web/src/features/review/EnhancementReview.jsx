@@ -84,7 +84,7 @@ function Line({ text, tone }) {
 // ids - it is plain strings - so lining a change up against one ingredient row
 // of OUR recipe would mean matching text back onto a row, which is the one
 // fragile step worth avoiding. Two columns need no ids at all.
-export function Diff({ original, rewritten, changes = [], selected }) {
+export function Diff({ original, rewritten, changes = [], selected, unattached = [], extras }) {
   const originalLines = [...(original?.ingredients || []), ...(original?.steps || [])];
   const rewrittenLines = [...(rewritten?.ingredients || []), ...(rewritten?.steps || [])];
   const originalSet = new Set(originalLines.map(normalize));
@@ -96,6 +96,8 @@ export function Diff({ original, rewritten, changes = [], selected }) {
   // text_before only - the recipe itself is rebuilt by the server from the
   // ticked changes, and duplicating that arithmetic here is how the two drift.
   const isOn = (index) => !selected || selected.has(index);
+  const extraAt = new Map(unattached.map((item, index) => [normalize(item.text), index]));
+  const extraOn = (index) => !extras || extras.has(index);
   const keyOf = (text) => normalize(text || "");
   const writtenBy = new Map();
   const replacedBy = new Map();
@@ -114,7 +116,13 @@ export function Diff({ original, rewritten, changes = [], selected }) {
     const key = normalize(line);
     if (originalSet.has(key)) return "kept";
     const index = writtenBy.get(key);
-    if (index === undefined) return "unexplained";
+    if (index === undefined) {
+      // Added with no change citing it. Usually there is a reason - the first
+      // real run added a breadcrumbs line the recipe's own steps used - so it
+      // is the reviewer's to keep or drop, not a rule's.
+      const extra = extraAt.get(key);
+      return extra !== undefined && !extraOn(extra) ? "declined" : "unexplained";
+    }
     return isOn(index) ? "added" : "declined";
   };
 
@@ -229,6 +237,39 @@ function ChangeLog({ changes, evidenceSources, selected, onToggle }) {
             <div style={{ fontSize: 11.5, color: C.dim }}>removed</div>
           ) : null}
         </div>
+      ))}
+    </Card>
+  );
+}
+
+// Lines the rewrite added that no rule asked for. Ticked by default, because a
+// model that adds an ingredient usually has a reason and the one real case so
+// far was right - the recipe's step 3 used breadcrumbs its ingredient list
+// never had. Visible and tickable, so keeping one is a decision somebody made.
+function Extras({ unattached, kept, onToggle }) {
+  if (!unattached.length) return null;
+  return (
+    <Card style={{ display: "grid", gap: 10 }}>
+      <SectionTitle right={<Chip color={C.gold} bg={C.goldLight}>{unattached.length}</Chip>}>
+        Added without a rule asking
+      </SectionTitle>
+      <p style={{ margin: 0, fontSize: 12, color: C.subtext, lineHeight: 1.65 }}>
+        The model added these and cited no rule for them. That is often right - a step may use
+        something the ingredient list forgot - so they are yours to keep or drop.
+      </p>
+      {unattached.map((item, index) => (
+        <label
+          key={index}
+          style={{ display: "flex", gap: 8, alignItems: "baseline", cursor: kept ? "pointer" : "default" }}
+        >
+          {kept ? (
+            <input type="checkbox" checked={kept.has(index)} onChange={() => onToggle(index)} />
+          ) : null}
+          <span style={{ fontSize: 12.5, color: C.navy }}>
+            {item.text}
+            <span style={{ color: C.dim, fontSize: 11 }}> &middot; {item.field}</span>
+          </span>
+        </label>
       ))}
     </Card>
   );
@@ -368,7 +409,7 @@ function UploadBox({ onUploaded }) {
   );
 }
 
-function Decide({ record, selected, onDecided }) {
+function Decide({ record, selected, extras, onDecided }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -382,6 +423,7 @@ function Decide({ record, selected, onDecided }) {
         outcome,
         note,
         outcome === "applied" ? [...selected].sort((a, b) => a - b) : undefined,
+        outcome === "applied" ? [...extras].sort((a, b) => a - b) : undefined,
       );
       onDecided(enhancement);
     } catch (err) {
@@ -523,16 +565,20 @@ function QueueRow({ record, selected, onSelect }) {
 // choosing a different rewrite remounts with a fresh set rather than carrying
 // the last one's ticks over.
 function Detail({ record, onDecided }) {
+  const unattached = record.unattached || [];
   const [selected, setSelected] = useState(
     () => new Set(record.change_log.map((_change, index) => index))
   );
-  const toggle = (index) =>
-    setSelected((previous) => {
+  const [extras, setExtras] = useState(() => new Set(unattached.map((_item, index) => index)));
+  const flip = (setter) => (index) =>
+    setter((previous) => {
       const next = new Set(previous);
       if (next.has(index)) next.delete(index);
       else next.add(index);
       return next;
     });
+  const toggle = flip(setSelected);
+  const toggleExtra = flip(setExtras);
   const undecided = !record.review.outcome;
 
   return (
@@ -542,12 +588,19 @@ function Detail({ record, onDecided }) {
         rewritten={record.recipe}
         changes={record.change_log}
         selected={undecided ? selected : undefined}
+        unattached={unattached}
+        extras={undecided ? extras : undefined}
       />
       <ChangeLog
         changes={record.change_log}
         evidenceSources={record.evidence_sources}
         selected={undecided ? selected : undefined}
         onToggle={toggle}
+      />
+      <Extras
+        unattached={unattached}
+        kept={undecided ? extras : undefined}
+        onToggle={toggleExtra}
       />
       {record.adaptation_notes?.length ? (
         <Card style={{ display: "grid", gap: 6 }}>
@@ -562,7 +615,7 @@ function Detail({ record, onDecided }) {
         </Card>
       ) : null}
       <Checks checks={record.checks} />
-      <Decide record={record} selected={selected} onDecided={onDecided} />
+      <Decide record={record} selected={selected} extras={extras} onDecided={onDecided} />
     </>
   );
 }
