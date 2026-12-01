@@ -22,7 +22,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import ask as ask_module
-from . import admin_people, auth, cache, config, content_review, nutrition_review
+from . import admin_people, auth, cache, config, content_review, enhancements
+from . import nutrition_review
 from . import profile as profile_module
 from . import providers, recipe_evaluation, rule_admin, rule_codes
 from .repo import get_repo
@@ -146,6 +147,17 @@ class ContentVersionBody(BaseModel):
     headline_rule_id: str | None = None
     not_optimizable: bool | None = None
     tags: list[str] = []
+    note: str | None = None
+
+
+class EnhancementDecision(BaseModel):
+    """Approve or reject one AI-rewritten recipe.
+
+    No reviewer: it comes from the verified token. An approval is what lets a
+    rewrite reach a cook, so the browser must not be able to name who gave it.
+    """
+
+    outcome: str
     note: str | None = None
 
 
@@ -530,6 +542,65 @@ def content_review_add(
 @app.get("/api/review/content-stats")
 def content_review_stats(caller: auth.Caller = Depends(auth.admin)):
     return content_review.stats()
+
+
+# ------------------------------------------------------- AI-rewritten recipes
+#
+# The offline pipeline rewrites a recipe - it moves the garlic crushing before
+# the heat, it adds the lemon juice and works it into a step - and returns the
+# rewritten recipe with a change log citing the rule behind each edit. It runs
+# against a paid model in its own Python environment and cannot run in this
+# process, so what crosses the gap is a file, uploaded here by a reviewer.
+#
+# A rewrite is a proposal until somebody approves it. The pipeline has no
+# human stage of its own and a rewrite can be wrong without being numerically
+# wrong, so the approval below is the stage that catches it. Only the approved
+# one is readable without an account, because only that one is meant for a cook.
+
+
+@app.post("/api/review/enhancements/{recipe_id}")
+def enhancement_upload(
+    recipe_id: str,
+    body: dict,
+    model: str | None = Query(default=None, description="Which model wrote it, if the file does not say"),
+    caller: auth.Caller = Depends(auth.admin),
+):
+    """Upload one pipeline result file. 400 lists everything wrong with it."""
+    record = enhancements.upload(
+        recipe_id, body, uploaded_by=caller.email or caller.user_id, model=model
+    )
+    return {"enhancement": record, "uploaded_by": caller.email}
+
+
+@app.get("/api/review/enhancements")
+def enhancement_queue(
+    limit: int = Query(default=50, ge=1, le=200),
+    caller: auth.Caller = Depends(auth.admin),
+):
+    return {"pending": enhancements.queue(limit), "reviewer": caller.email}
+
+
+@app.get("/api/review/enhancements/{recipe_id}")
+def enhancement_list(recipe_id: str, caller: auth.Caller = Depends(auth.admin)):
+    return {"enhancements": enhancements.for_recipe(recipe_id), "reviewer": caller.email}
+
+
+@app.post("/api/review/enhancements/{enhancement_id}/decision")
+def enhancement_decide(
+    enhancement_id: str,
+    body: EnhancementDecision,
+    caller: auth.Caller = Depends(auth.admin),
+):
+    record = enhancements.decide(
+        enhancement_id, body.outcome, reviewer=caller.email or caller.user_id, note=body.note
+    )
+    return {"enhancement": record, "reviewer": caller.email}
+
+
+@app.get("/api/recipes/{recipe_id}/enhancement")
+def recipe_enhancement(recipe_id: str):
+    """The approved rewrite of one recipe, or null. Open, like the recipe itself."""
+    return {"recipe_id": recipe_id, "enhancement": enhancements.applied_for(recipe_id)}
 
 
 # ---------------------------------------------------------- nutrition review
