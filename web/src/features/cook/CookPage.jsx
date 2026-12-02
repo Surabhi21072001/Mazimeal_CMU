@@ -143,7 +143,7 @@ function RewriteBanner({ adjusted, onShow, stepsShown }) {
         for the body to take up.{" "}
         {stepsShown
           ? "The steps below are the rewritten ones, and each one that changed says so."
-          : "The rules behind them are not listed separately, because the recipe already follows them."}
+          : "The whole rewritten recipe is in the card at the foot of this page."}
       </p>
       <button
         type="button"
@@ -306,18 +306,16 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
     [recipe, focus]
   );
 
-  // The ingredient lines a rule points at. With the rules off the screen these
-  // would be a tint with nothing on the page to explain it.
+  // The ingredient lines a rule points at.
   const highlightLineIds = useMemo(() => {
     const ids = new Set();
-    if (rewritten) return [];
     (recipe?.matched_rules || []).forEach((rule) => {
       if (rule.applies_to?.type === "ingredients") {
         (rule.applies_to.line_ids || []).forEach((id) => ids.add(id));
       }
     });
     return [...ids];
-  }, [recipe, rewritten]);
+  }, [recipe]);
 
   // The rewritten steps in this recipe's own structure, so the steps panel can
   // show the recipe a cook is meant to follow rather than the one it replaced.
@@ -431,15 +429,20 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
           </Card>
 
           <div style={{ display: "grid", gap: 18, alignContent: "start" }}>
+            {/* Both, not one or the other. The banner is what the rewrite did;
+                the summary is what our own rules say about the recipe the
+                rewrite produced - including the inhibitor and glycemic rules
+                the AI pipeline never loads. */}
             {rewritten ? (
               <RewriteBanner
                 adjusted={adjusted}
                 onShow={revealAdjusted}
                 stepsShown={Boolean(alignedSteps)}
               />
-            ) : suggestions?.summary?.text ? (
+            ) : null}
+            {suggestions?.summary?.text ? (
               <SummaryCard summary={suggestions.summary} reviewed={suggestions.source === "reviewed"} />
-            ) : (
+            ) : rewritten ? null : (
               <HeadlineRuleCard rule={headlineRule} />
             )}
             <ReviewFlag rules={recipe.matched_rules || []} />
@@ -462,8 +465,6 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
             recipe={recipe}
             activeTab={activeTab}
             onTabChange={setActiveTab}
-            rewritten={rewritten}
-            onShowAdjusted={revealAdjusted}
             aligned={alignedSteps}
           />
 
@@ -478,7 +479,6 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
               loading={!suggestions}
               onRegenerate={regenerate}
               regenerating={regenerating}
-              rewritten={rewritten}
             />
             <AdjustedRecipe
               id="adjusted-recipe"

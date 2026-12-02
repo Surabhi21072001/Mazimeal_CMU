@@ -279,6 +279,10 @@ def _suggestions_payload(
         recipe_id, rule_ids,
         config.PROVIDER, config.LLM_MODEL,
         providers.SYSTEM + providers.SUMMARY_SYSTEM,  # either prompt changing means new text
+        verdicts=[
+            f"{rule.get('rule_id')}:{rule.get('status')}"
+            for rule in data.get("matched_rules") or []
+        ],
     )
     if not refresh:
         hit = cache.get(key)

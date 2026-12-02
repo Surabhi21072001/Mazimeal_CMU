@@ -1,16 +1,18 @@
-// Whether this recipe's advice comes from the AI engine instead of our own
-// rule matches.
+// Whether an approved AI rewrite of this recipe is live.
 //
-// The two were computed independently and shown side by side, which let the
-// page contradict itself: the rule engine reads `recipe_steps`, a rewrite is
-// never written back to it, so falafel's panel still said "crush the garlic
-// and let it rest" directly above an approved rewrite that already did.
-// Where a rewrite is live it is the advice, and the rule-based suggestions
-// come off the screen.
+// It does not mean our own rule matches come off the screen. They did for one
+// commit, to stop the page contradicting itself - the panel asked for a change
+// the approved rewrite had already made - and that was the wrong side to
+// silence. The AI pipeline only loads recipe_safe bioavailability and
+// food_synergy rules, 20 of the 54 active ones, so a rewrite leaves every
+// inhibitor and glycemic rule undecided and the engine is the only thing that
+// judges them. The contradiction was that the engine was reading the published
+// steps; it now reads the approved rewrite, and retracts what the rewrite has
+// done by itself.
 //
-// A rewrite carrying no changes is not one. AdjustedRecipe renders nothing
-// for it, so hiding the rule-based advice too would leave the page with no
-// advice at all.
+// So this answers one question: is there a rewrite to show, and to lay over
+// the steps. A rewrite carrying no changes is not one - AdjustedRecipe renders
+// nothing for it.
 export function isRewritten(adjusted) {
   return Boolean(adjusted && (adjusted.change_log || []).length);
 }

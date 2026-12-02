@@ -172,6 +172,37 @@ trimmed; `api/fixtures/*.json` holds complete ones you can read offline.
 
 ### A matched rule
 
+**Which recipe these are about.** Where a recipe has an approved rewrite, the
+rules are evaluated against *that* text, not the published steps. This is not a
+nicety: the AI pipeline loads only
+
+```sql
+WHERE is_active = TRUE AND automation_status = 'recipe_safe'
+  AND rule_category IN ('bioavailability', 'food_synergy')
+```
+
+which is **20 of the 54 active rules**. Every `inhibitor` rule (12) and every
+`glycemic` rule (15) is invisible to it, as are the `conditional` and
+`instruction_only` bio and synergy rules, so after a rewrite the engine is
+still the only thing that has judged them — the pipeline's evaluation scored
+exactly those 20. Four inhibitor rules are marked `do_not_automate`, which the
+engine turns into `needs_review`: a reviewer sees them and a cook never does.
+
+Reading the published steps instead made the engine judge a recipe nobody was
+cooking. On falafel it went on reporting BIO-002 as `not_satisfied` — "crush
+the garlic and rest it" — above an approved rewrite whose first change does
+exactly that. Evaluated against the rewrite, it reports `satisfied` and the
+contradiction is gone without silencing either side. Measured: on six recipes
+with no rewrite the rule list and every status are byte-identical either way;
+on falafel exactly one status moves and no rule appears or disappears.
+
+**What this does not catch.** Which rules are candidates at all comes from the
+rule codes tagged on each `recipe_ingredients` row. A rewrite's own ingredient
+lines are not tagged, so a rule that only a *new* ingredient would trigger
+cannot be detected here — an inhibitor arriving with an added ingredient would
+be missed. That gap is the reviewer's, which is why the review screen offers
+each unattached addition as its own item to accept or refuse.
+
 The important field is `applies_to`. A rule list alone is not enough: without
 it the cook screen cannot highlight the ingredient inside a step, cannot put
 the "Key Step" badge on the right row, and cannot show a synergy card against

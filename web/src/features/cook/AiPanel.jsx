@@ -75,18 +75,11 @@ function Answer({ entry }) {
   );
 }
 
-// `rewritten` means an approved AI rewrite of this recipe is live, so the
-// rule-based suggestions are not this page's advice any more and come off the
-// card. What stays is the question box: an answer is about the recipe in front
-// of the cook, not a suggestion competing with the rewrite. The payload is
-// still fetched and still passed in - it carries the transport the question
-// box needs, and the suggestion text is template output served from a cache,
-// so nothing is spent generating what is no longer shown.
-export default function AiPanel({ recipeId, memberId = "maya", payload, loading, onRegenerate, regenerating, rewritten = false }) {
-  const suggestions = rewritten ? [] : payload?.suggestions || [];
+export default function AiPanel({ recipeId, memberId = "maya", payload, loading, onRegenerate, regenerating }) {
+  const suggestions = payload?.suggestions || [];
   const chip = sourceChip(payload);
   const connected = payload?.transport === "api";
-  const canRegenerate = Boolean(onRegenerate) && connected && !rewritten;
+  const canRegenerate = Boolean(onRegenerate) && connected;
 
   const [question, setQuestion] = useState("");
   const [thread, setThread] = useState([]);
@@ -117,23 +110,19 @@ export default function AiPanel({ recipeId, memberId = "maya", payload, loading,
     <Card>
       <SectionTitle
         right={
-          // The chip says who wrote the suggestions. With none on screen it
-          // would be describing text nobody can see.
-          rewritten ? null : (
-            <Chip color={chip.color} bg={chip.bg} title={chip.title}>
-              {chip.text}
-            </Chip>
-          )
+          <Chip color={chip.color} bg={chip.bg} title={chip.title}>
+            {chip.text}
+          </Chip>
         }
       >
         Ask Mazi
       </SectionTitle>
 
-      {loading && !rewritten ? (
+      {loading ? (
         <p style={{ margin: 0, fontSize: 13.5, color: C.subtext }}>Reading the matched rules…</p>
       ) : null}
 
-      {!loading && !rewritten && suggestions.length === 0 ? (
+      {!loading && suggestions.length === 0 ? (
         <p style={{ margin: 0, fontSize: 13.5, color: C.subtext, lineHeight: 1.6 }}>
           Nothing to suggest for this recipe yet. Suggestions appear once rules are linked to it.
         </p>

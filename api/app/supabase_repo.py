@@ -249,6 +249,67 @@ class SupabaseRepo:
         }
 
     # ------------------------------------------------------------------ recipe
+    @staticmethod
+    def _approved_rewrite(conn, recipe_id):
+        """The approved rewrite's content, or None. Read, never recomputed.
+
+        `applied_content` was built and stored when a reviewer decided: the
+        original plus the changes they ticked, plus any unattached addition
+        they kept. Rebuilding it here from the proposal would be a second
+        opinion about what was approved, and the two could drift.
+        """
+        row = conn.execute(
+            """SELECT applied_content FROM recipe_enhancements
+                WHERE recipe_id = %s AND outcome = 'applied'
+                  AND superseded_at IS NULL AND withdrawn_at IS NULL""",
+            (recipe_id,),
+        ).fetchone()
+        content = row[0] if row else None
+        if isinstance(content, str):
+            import json as _json
+
+            content = _json.loads(content)
+        return content or None
+
+    @staticmethod
+    def _instructions_as_rewritten(instructions, steps, rewritten):
+        """The engine's own instruction text, with the rewrite's wording in it.
+
+        By substitution, not by reassembling the string. recipe_facts builds it
+        with a "1. " on every line, and that is its business: reproducing the
+        format here would mean two places that have to agree forever, and
+        getting it wrong would quietly change the text the evaluators read for
+        all 400 recipes rather than for the handful with a rewrite.
+
+        A step whose published wording is not in there exactly once is left
+        alone - the same refusal the rest of this path makes.
+        """
+        text = instructions or ""
+        lines = [line for line in (rewritten or []) if isinstance(line, str)]
+        if not text or not steps or len(lines) != len(steps):
+            return instructions
+        for step, line in zip(steps, lines):
+            was = (step.get("instruction") or "").strip()
+            if was and was != line.strip() and text.count(was) == 1:
+                text = text.replace(was, line.strip())
+        return text
+
+    @staticmethod
+    def _as_rewritten(steps, rewritten):
+        """The published steps carrying the rewrite's text, or them unchanged.
+
+        Only at an equal length, because that is the only case in which the
+        step at one position is the same step on both sides. The same rule the
+        cook screen uses to decide whether it may show the rewritten steps at
+        all - see web/src/features/cook/adjustedSteps.js - so the rules a cook
+        reads are matched against the text in front of them, not against the
+        recipe it replaced.
+        """
+        lines = [line for line in (rewritten or []) if isinstance(line, str)]
+        if not steps or len(lines) != len(steps):
+            return steps
+        return [{**step, "instruction": line} for step, line in zip(steps, lines)]
+
     def recipe(self, recipe_id):
         db_id = _resolve(recipe_id)
         if db_id is None:
@@ -260,6 +321,17 @@ class SupabaseRepo:
             ingredients = self._ingredients(conn, db_id)
             steps = self._steps(conn, db_id)
             nutrition = self._nutrition(conn, db_id, row["servings"] or 4)
+            # The rules are evaluated against the recipe a cook will cook. The
+            # AI pipeline only ever sees recipe_safe bioavailability and
+            # food_synergy rules - 20 of the 54 active ones - so a rewrite
+            # leaves every inhibitor and glycemic rule undecided, and the
+            # engine is the only thing that judges them. Reading the published
+            # steps instead made it judge a recipe nobody is cooking: it went
+            # on asking for a change the approved rewrite had already made.
+            rewrite = self._approved_rewrite(conn, db_id)
+            rewritten_steps = (rewrite or {}).get("steps")
+            rule_steps = self._as_rewritten(steps, rewritten_steps)
+
             payload = {
                 # The id the caller used, not the row's, so a slug stays a slug
                 # for the next request - the suggestions endpoint is keyed on it.
@@ -275,7 +347,10 @@ class SupabaseRepo:
                 "nutrition_per_serving": nutrition,
                 "provenance": self._provenance(ingredients, nutrition),
                 "steps": steps,
-                "matched_rules": self._rules(conn, db_id, ingredients, steps),
+                "matched_rules": self._rules(
+                    conn, db_id, ingredients, rule_steps,
+                    published=steps, rewritten=rewritten_steps,
+                ),
                 "source": "supabase",
             }
         return payload
@@ -460,8 +535,19 @@ class SupabaseRepo:
             )
         ]
 
-    def _rules(self, conn, recipe_id, ingredients, steps):
-        """The rules engine's output, reshaped into what the screens read."""
+    def _rules(self, conn, recipe_id, ingredients, steps, published=None, rewritten=None):
+        """The rules engine's output, reshaped into what the screens read.
+
+        `steps` is the recipe as it will be read, which is the approved
+        rewrite's text where there is one. Only the instructions are swapped:
+        which rules are candidates at all comes from the codes tagged on each
+        ingredient row, and a rewrite's own ingredient lines are not tagged, so
+        a rule that only a new ingredient would trigger cannot be detected
+        here. That gap is the reviewer's, and it is why the review screen
+        offers an unattached addition as its own item to accept.
+        """
+        from dataclasses import replace
+
         from detect_rules import detect_rules_from_facts
         from evaluate_rules import evaluate_rule, extract_process_facts
         from recipe_facts import RecipeNotFound, build_recipe_facts
@@ -470,6 +556,17 @@ class SupabaseRepo:
             facts = build_recipe_facts(conn, recipe_id)
         except RecipeNotFound:
             return []
+
+        # What the evaluators read for process facts - whether the garlic was
+        # crushed and rested, whether the legumes were soaked - is this text.
+        # Rewritten into, never reassembled, and only where this recipe has an
+        # approved rewrite; otherwise the engine's own string stands untouched.
+        if rewritten:
+            instructions = self._instructions_as_rewritten(
+                facts.instructions, published or [], rewritten
+            )
+            if instructions != facts.instructions:
+                facts = replace(facts, instructions=instructions)
 
         candidates = detect_rules_from_facts(conn, facts)
         if not candidates:

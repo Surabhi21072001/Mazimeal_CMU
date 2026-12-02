@@ -28,13 +28,27 @@ ENABLED = os.environ.get("MAZI_CACHE", "1") != "0"
 _memory: dict[str, dict] = {}
 
 
-def key_for(recipe_id: str, rule_ids: list[str] | None, provider: str, model: str, prompt: str) -> str:
+def key_for(
+    recipe_id: str,
+    rule_ids: list[str] | None,
+    provider: str,
+    model: str,
+    prompt: str,
+    verdicts: list[str] | None = None,
+) -> str:
     # No member in the key: the words come from the rules, which belong to the
     # recipe. What differs per member is computed elsewhere and never cached.
+    #
+    # `verdicts` is the engine's answer, not just which rules it looked at. A
+    # rule that moves from not_satisfied to satisfied - which is what happens
+    # when an approved rewrite does what the rule asked - changes every word
+    # written from it while leaving the rule ids identical, so without this the
+    # cache would go on serving advice the recipe no longer needs.
     material = json.dumps(
         {
             "recipe": recipe_id,
             "rules": sorted(rule_ids or []),
+            "verdicts": sorted(verdicts or []),
             "provider": provider,
             "model": model,
             "prompt": hashlib.sha256(prompt.encode()).hexdigest()[:16],
