@@ -29,6 +29,7 @@ import {
   enhancementRun,
   startEnhancementRun,
   uploadEnhancement,
+  withdrawEnhancement,
 } from "../../shared/services/api/enhancements";
 import { normalize } from "./enhancementText";
 import { classify } from "./runOutcome";
@@ -352,12 +353,129 @@ function Parked({ label, reason }) {
   );
 }
 
+// Taking an approved rewrite back off the cook screen.
+//
+// It lives beside the notice that says this recipe already has one, because
+// that is where somebody looks when they realise they approved the wrong
+// thing. Two presses, not one: the first press is reversible and the second is
+// the only destructive-looking button on this screen - though it is not
+// destructive at all. The approval stays on record with the reviewer and the
+// date; what stops is a cook reading it.
+function Withdraw({ record, onWithdrawn }) {
+  const [asked, setAsked] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await withdrawEnhancement(record.enhancement_id, note.trim() || undefined);
+      setAsked(false);
+      setNote("");
+      onWithdrawn();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!asked) {
+    return (
+      <button
+        type="button"
+        onClick={() => setAsked(true)}
+        style={{
+          justifySelf: "start",
+          border: `1px solid ${C.border}`,
+          background: C.white,
+          borderRadius: 8,
+          padding: "6px 10px",
+          color: C.navy,
+          fontSize: 11.5,
+          fontWeight: 700,
+          cursor: "pointer",
+        }}
+      >
+        Take the approved rewrite off the cook screen
+      </button>
+    );
+  }
+
+  return (
+    <div style={{ display: "grid", gap: 7, background: C.white, borderRadius: 8, padding: "9px 11px" }}>
+      <span style={{ fontSize: 12, color: C.navy, lineHeight: 1.65 }}>
+        Cooks will read the original recipe again. The approval stays on record {"\u2014"} who gave
+        it and when {"\u2014"} and this recipe can then be run and approved afresh.
+      </span>
+      <input
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder="Why, for whoever reads this later (optional)"
+        style={{
+          padding: "7px 9px",
+          borderRadius: 8,
+          border: `1px solid ${C.border}`,
+          fontSize: 12,
+          fontFamily: "inherit",
+        }}
+      />
+      {error ? (
+        <strong style={{ fontSize: 11.5, color: C.coral }}>
+          {error.detail?.hint || error.message}
+        </strong>
+      ) : null}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          type="button"
+          onClick={go}
+          disabled={busy}
+          style={{
+            border: "none",
+            borderRadius: 8,
+            padding: "7px 12px",
+            background: busy ? C.border : C.coral,
+            color: C.white,
+            fontSize: 11.5,
+            fontWeight: 700,
+            cursor: busy ? "default" : "pointer",
+          }}
+        >
+          {busy ? "Withdrawing\u2026" : "Withdraw it"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAsked(false)}
+          disabled={busy}
+          style={{
+            border: `1px solid ${C.border}`,
+            borderRadius: 8,
+            padding: "7px 12px",
+            background: C.white,
+            color: C.subtext,
+            fontSize: 11.5,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          Keep it
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function RunPanel({ onStarted, running }) {
   const [recipes, setRecipes] = useState([]);
   const [recipeId, setRecipeId] = useState("");
   const [ability, setAbility] = useState(null);
   const [error, setError] = useState(null);
   const [starting, setStarting] = useState(false);
+  // Bumped to re-read the capability without changing the recipe, which is
+  // what a withdrawal needs: same recipe, different answer.
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -377,7 +495,7 @@ function RunPanel({ onStarted, running }) {
     return () => {
       live = false;
     };
-  }, [recipeId]);
+  }, [recipeId, tick]);
 
   const start = async () => {
     setStarting(true);
@@ -393,6 +511,10 @@ function RunPanel({ onStarted, running }) {
 
   const alreadyRun = ability?.already_run || [];
   const waiting = ability?.waiting_for_review || null;
+  // The one a cook is reading right now, if any. Approved is not enough: it
+  // may have been replaced by a later approval, or withdrawn already.
+  const live = alreadyRun.find((run) => run.live) || null;
+  const refreshAbility = () => setTick((value) => value + 1);
   // A rewrite waiting for review blocks the button, and the history does not.
   // One is a question nobody has answered yet; the other is a question whose
   // answer a better rewrite is allowed to replace.
@@ -476,18 +598,22 @@ function RunPanel({ onStarted, running }) {
       ) : null}
 
       {!waiting && alreadyRun.length ? (
-        <p style={{ margin: 0, fontSize: 12, color: C.navy, background: C.skyLight, padding: "9px 11px", borderRadius: 8, lineHeight: 1.65 }}>
-          <strong>Rewritten before.</strong> This recipe has{" "}
-          {alreadyRun.map((run, index) => (
-            <span key={run.enhancement_id}>
-              {index ? ", " : ""}
-              {run.author.replace("model:", "")} &middot; {run.changes} change
-              {run.changes === 1 ? "" : "s"} &middot; {run.outcome || "undecided"}
-            </span>
-          ))}
-          . Running it again is a second attempt, not a duplicate: approving the new one replaces
-          the approved one, which stays on record as decided. It costs another press of the budget.
-        </p>
+        <div style={{ background: C.skyLight, padding: "9px 11px", borderRadius: 8, display: "grid", gap: 8 }}>
+          <p style={{ margin: 0, fontSize: 12, color: C.navy, lineHeight: 1.65 }}>
+            <strong>Rewritten before.</strong> This recipe has{" "}
+            {alreadyRun.map((run, index) => (
+              <span key={run.enhancement_id}>
+                {index ? ", " : ""}
+                {run.author.replace("model:", "")} &middot; {run.changes} change
+                {run.changes === 1 ? "" : "s"} &middot; {run.outcome || "undecided"}
+                {run.withdrawn ? ", withdrawn" : run.outcome === "applied" && !run.live ? ", replaced" : ""}
+              </span>
+            ))}
+            . Running it again is a second attempt, not a duplicate: approving the new one replaces
+            the approved one, which stays on record as decided. It costs another press of the budget.
+          </p>
+          {live ? <Withdraw record={live} onWithdrawn={refreshAbility} /> : null}
+        </div>
       ) : null}
 
       {error ? (

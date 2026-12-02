@@ -57,6 +57,7 @@ from app import enhancement_runs, enhancements  # noqa: E402
 MIGRATION = (REPO / "schema" / "migrations" / "015_recipe_enhancements.sql").read_text()
 MIGRATION_016 = (REPO / "schema" / "migrations" / "016_enhancement_partial_approval.sql").read_text()
 MIGRATION_017 = (REPO / "schema" / "migrations" / "017_enhancement_supersede.sql").read_text()
+MIGRATION_018 = (REPO / "schema" / "migrations" / "018_enhancement_withdrawal.sql").read_text()
 
 ORIGINAL_INGREDIENTS = ["2 unit garlic", "1 unit chickpeas", "0.25 unit of fresh mint"]
 ORIGINAL_STEPS = ["Peel and roughly chop the garlic.", "Fry in batches for 2-3 minutes."]
@@ -181,6 +182,31 @@ class SupersedeMigration(unittest.TestCase):
 
     def test_the_two_columns_travel_together(self):
         self.assertIn("(superseded_at IS NULL) = (superseded_by IS NULL)", MIGRATION_017)
+
+
+class WithdrawalMigration(unittest.TestCase):
+    def test_it_only_adds(self):
+        self.assertIn("ADD COLUMN IF NOT EXISTS", MIGRATION_018)
+        for forbidden in ("DROP TABLE", "DELETE FROM", "TRUNCATE", "DROP COLUMN"):
+            self.assertNotIn(forbidden, MIGRATION_018)
+
+    def test_the_live_rewrite_is_neither_replaced_nor_withdrawn(self):
+        self.assertIn("DROP INDEX IF EXISTS public.uq_re_applied_per_recipe", MIGRATION_018)
+        self.assertIn(
+            "WHERE outcome = 'applied' AND superseded_at IS NULL AND withdrawn_at IS NULL",
+            MIGRATION_018,
+        )
+
+    def test_a_withdrawal_names_somebody(self):
+        # Not just NOT NULL: a withdrawal credited to an empty string is the
+        # thing the column exists to prevent.
+        self.assertIn("nullif(btrim(withdrawn_by), '') IS NULL", MIGRATION_018)
+
+    def test_only_an_approved_rewrite_can_be_withdrawn_null_safely(self):
+        self.assertIn("coalesce(outcome, '') = 'applied'", MIGRATION_018)
+
+    def test_a_rewrite_leaves_the_screen_for_one_reason(self):
+        self.assertIn("withdrawn_at IS NULL OR superseded_at IS NULL", MIGRATION_018)
 
 
 class Subset(unittest.TestCase):
@@ -788,6 +814,89 @@ class Behaviour(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             enhancements.decide(record["enhancement_id"], "rejected", reviewer="jess@example.com")
         self.assertEqual(caught.exception.detail["error"], "already_decided_or_unknown")
+
+    # --------------------------------------------------------- withdrawal
+
+    def test_withdrawing_takes_it_off_the_cook_screen(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied", reviewer="kevin@example.com")
+        self.assertIsNotNone(enhancements.applied_for(self.recipe_id))
+
+        enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com")
+        self.assertIsNone(enhancements.applied_for(self.recipe_id),
+                          "a withdrawn rewrite must not reach a cook")
+
+    def test_a_withdrawn_rewrite_keeps_the_approval_somebody_gave(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied", reviewer="kevin@example.com")
+        after = enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com")
+
+        self.assertEqual(after["review"]["outcome"], "applied")
+        self.assertEqual(after["review"]["reviewer"], "kevin@example.com")
+        self.assertIsNotNone(after["review"]["decided_at"])
+        self.assertEqual(after["withdrawn"]["by"], "jess@example.com")
+        self.assertIsNone(after["superseded"])
+
+    def test_a_withdrawal_note_is_added_to_the_reviewers_own(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied",
+                            reviewer="kevin@example.com", note="Looks right.")
+        after = enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com",
+                                      note="The 30 minute rest is invented.")
+        # Two different sentences by two different people. The second must not
+        # erase the first.
+        self.assertIn("Looks right.", after["review"]["note"])
+        self.assertIn("The 30 minute rest is invented.", after["review"]["note"])
+
+    def test_withdrawing_frees_the_recipe_for_a_new_approval(self):
+        first = self.upload()
+        enhancements.decide(first["enhancement_id"], "applied", reviewer="kevin@example.com")
+        enhancements.withdraw(first["enhancement_id"], reviewer="kevin@example.com")
+
+        second = self.upload()
+        decided = enhancements.decide(second["enhancement_id"], "applied", reviewer="kevin@example.com")
+        # Nothing was superseded: the first one had already left of its own accord.
+        self.assertEqual(decided["replaced"], [])
+        self.assertEqual(enhancements.applied_for(self.recipe_id)["enhancement_id"],
+                         second["enhancement_id"])
+
+    def test_an_undecided_rewrite_cannot_be_withdrawn(self):
+        record = self.upload()
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com")
+        self.assertEqual(caught.exception.detail["error"], "not_a_live_approved_rewrite")
+
+    def test_a_rejected_rewrite_cannot_be_withdrawn(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "rejected", reviewer="kevin@example.com")
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com")
+        self.assertEqual(caught.exception.detail["error"], "not_a_live_approved_rewrite")
+
+    def test_withdrawing_twice_is_refused(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied", reviewer="kevin@example.com")
+        enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com")
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.withdraw(record["enhancement_id"], reviewer="jess@example.com")
+        self.assertEqual(caught.exception.detail["error"], "not_a_live_approved_rewrite")
+
+    def test_a_superseded_rewrite_cannot_be_withdrawn(self):
+        first = self.upload()
+        enhancements.decide(first["enhancement_id"], "applied", reviewer="kevin@example.com")
+        second = self.upload()
+        enhancements.decide(second["enhancement_id"], "applied", reviewer="kevin@example.com")
+        # It is already off the screen, and a row must not record both reasons.
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.withdraw(first["enhancement_id"], reviewer="jess@example.com")
+        self.assertEqual(caught.exception.detail["error"], "not_a_live_approved_rewrite")
+
+    def test_a_withdrawal_with_no_reviewer_on_the_token_is_refused(self):
+        record = self.upload()
+        enhancements.decide(record["enhancement_id"], "applied", reviewer="kevin@example.com")
+        with self.assertRaises(HTTPException) as caught:
+            enhancements.withdraw(record["enhancement_id"], reviewer="")
+        self.assertEqual(caught.exception.detail["error"], "no_reviewer_on_token")
 
     def test_a_file_that_does_not_match_is_never_stored(self):
         with self.assertRaises(HTTPException) as caught:

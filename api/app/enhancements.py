@@ -395,7 +395,7 @@ _COLUMNS = """
     adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
     uploaded_by, created_at, outcome, reviewer, note, decided_at,
     applied_content, applied_changes, applied_rule_ids,
-    superseded_at, superseded_by
+    superseded_at, superseded_by, withdrawn_at, withdrawn_by
 """
 
 
@@ -405,7 +405,7 @@ def _row(row, recipe_id: str | None = None) -> dict:
         adaptation_notes, evidence_sources, stage_reports, rule_ids, checks,
         uploaded_by, created_at, outcome, reviewer, note, decided_at,
         applied_content, applied_changes, applied_rule_ids,
-        superseded_at, superseded_by,
+        superseded_at, superseded_by, withdrawn_at, withdrawn_by,
     ) = row
     return {
         "enhancement_id": str(enhancement_id),
@@ -447,6 +447,12 @@ def _row(row, recipe_id: str | None = None) -> dict:
         "superseded": None if superseded_at is None else {
             "at": superseded_at.isoformat(),
             "by": str(superseded_by),
+        },
+        # Withdrawn for the same reason and on the same terms: the decision
+        # above stays, and this says it no longer reaches a cook.
+        "withdrawn": None if withdrawn_at is None else {
+            "at": withdrawn_at.isoformat(),
+            "by": withdrawn_by,
         },
     }
 
@@ -552,6 +558,59 @@ def for_recipe(recipe_id: str) -> list[dict]:
     return [_row(row, recipe_id) for row in rows]
 
 
+def withdraw(enhancement_id: str, reviewer: str, note: str | None = None) -> dict:
+    """Take an approved rewrite back off the cook screen.
+
+    The counterpart to being superseded, for when there is no better rewrite to
+    put in its place - a reviewer approved something they should not have, and
+    the recipe should go back to having no rewrite at all. Before this the only
+    way out was to run the pipeline again and approve something over the top,
+    or to open a SQL console.
+
+    The decision is not unwritten. outcome stays `applied`, with the reviewer
+    and the date somebody decided it: they did approve this, and that remains
+    true. What changes is that a cook no longer reads it, and the row now says
+    who took it down and when.
+
+    `note` is appended rather than replacing the reviewer's own note, because
+    the reason for approving and the reason for withdrawing are two different
+    sentences and the second must not erase the first.
+    """
+    if not reviewer:
+        raise HTTPException(status_code=400, detail={"error": "no_reviewer_on_token"})
+
+    with _connect() as conn:
+        row = conn.execute(
+            f"""UPDATE recipe_enhancements
+                   SET withdrawn_at = now(), withdrawn_by = %s,
+                       note = CASE
+                           WHEN nullif(btrim(%s), '') IS NULL THEN note
+                           WHEN note IS NULL THEN %s
+                           ELSE note || E'\n\nWithdrawn: ' || %s
+                       END
+                 WHERE enhancement_id = %s
+                   AND outcome = %s
+                   AND superseded_at IS NULL AND withdrawn_at IS NULL
+             RETURNING {_COLUMNS}""",
+            (reviewer, note, note, note, enhancement_id, APPLIED),
+        ).fetchone()
+        if row is None:
+            # One message for every miss, because the reviewer's next move is
+            # the same in all of them: look at what this recipe actually has.
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "not_a_live_approved_rewrite",
+                    "enhancement_id": enhancement_id,
+                    "hint": "Only an approved rewrite that a cook can currently read may be "
+                            "withdrawn. This one was rejected, never decided, already withdrawn, "
+                            "or already replaced by a later approval.",
+                },
+            )
+        conn.commit()
+        return _row(row)
+
+
 def applied_for(recipe_id: str) -> dict | None:
     """The one approved rewrite, or None. This is the only one a cook may see.
 
@@ -565,7 +624,8 @@ def applied_for(recipe_id: str) -> dict | None:
     with _connect() as conn:
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM recipe_enhancements"
-            f" WHERE recipe_id = %s AND outcome = %s AND superseded_at IS NULL",
+            f" WHERE recipe_id = %s AND outcome = %s"
+            f"   AND superseded_at IS NULL AND withdrawn_at IS NULL",
             (db_id, APPLIED),
         ).fetchall()
     if not rows:
@@ -667,7 +727,8 @@ def decide(
                          WHERE recipe_id = (SELECT recipe_id FROM recipe_enhancements
                                              WHERE enhancement_id = %s)
                            AND enhancement_id <> %s
-                           AND outcome = %s AND superseded_at IS NULL
+                           AND outcome = %s
+                           AND superseded_at IS NULL AND withdrawn_at IS NULL
                        RETURNING enhancement_id""",
                     (enhancement_id, enhancement_id, enhancement_id, APPLIED),
                 ).fetchall()

@@ -630,6 +630,21 @@ def enhancement_decide(
     return {"enhancement": record, "reviewer": caller.email}
 
 
+@app.post("/api/review/enhancements/{enhancement_id}/withdrawal")
+def enhancement_withdraw(
+    enhancement_id: str,
+    body: EnhancementDecision | None = None,
+    caller: auth.Caller = Depends(auth.admin),
+):
+    """Take an approved rewrite off the cook screen. The approval stays on record."""
+    record = enhancements.withdraw(
+        enhancement_id,
+        reviewer=caller.email or caller.user_id,
+        note=(body.note if body else None),
+    )
+    return {"enhancement": record, "withdrawn_by": caller.email}
+
+
 @app.get("/api/recipes/{recipe_id}/enhancement")
 def recipe_enhancement(recipe_id: str):
     """The approved rewrite of one recipe, or null. Open, like the recipe itself."""

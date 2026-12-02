@@ -137,6 +137,12 @@ def capability(recipe_id: str | None = None) -> dict:
                 "created_at": record["created_at"],
                 "outcome": record["review"]["outcome"],
                 "changes": len(record["change_log"]),
+                # Whether a cook reads it right now, which is not the same as
+                # whether it was approved: an approved rewrite can have been
+                # replaced by a later one or withdrawn.
+                "live": record["review"]["outcome"] == "applied"
+                        and record["superseded"] is None and record["withdrawn"] is None,
+                "withdrawn": record["withdrawn"] is not None,
             }
             for record in history
         ]

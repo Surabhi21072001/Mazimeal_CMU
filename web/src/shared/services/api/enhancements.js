@@ -65,6 +65,17 @@ export function decideEnhancement(enhancementId, outcome, note, accepted, extras
   });
 }
 
+// Take an approved rewrite back off the cook screen. The approval stays on
+// record - this is not an undo, it is a later fact about the same row - so no
+// reviewer field: the server takes who withdrew it from the token, as it does
+// for who approved it.
+export function withdrawEnhancement(enhancementId, note) {
+  return call(`/api/review/enhancements/${encodeURIComponent(enhancementId)}/withdrawal`, {
+    method: "POST",
+    body: { note },
+  });
+}
+
 // Open, like the recipe itself.
 export function appliedEnhancement(recipeId) {
   return call(`/api/recipes/${encodeURIComponent(recipeId)}/enhancement`, { auth: false });
