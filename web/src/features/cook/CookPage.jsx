@@ -15,6 +15,7 @@ import RecipePicker from "../recipes/RecipePicker";
 import WakingNotice from "../../shared/components/WakingNotice";
 import { Card, Chip, RuleChip, SourceBadge, SourceLink } from "./bits";
 import { pickFocusNutrient } from "./focusNutrient";
+import { isRewritten } from "./rewritten";
 import { headlineKicker, pickHeadlineRule, statusOf } from "./ruleStatus";
 import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import ProfileStrip from "../../shared/components/ProfileStrip";
@@ -117,6 +118,51 @@ function SummaryCard({ summary, reviewed }) {
   );
 }
 
+// What stands where the rule-based summary used to, once a rewrite is live.
+// That summary told a cook what to change about this recipe; here it has been
+// changed already, so this says so and hands over to the card at the foot of
+// the third column that carries the changes themselves.
+function RewriteBanner({ adjusted, onShow }) {
+  const changes = adjusted.change_log || [];
+  const count = changes.length === 1 ? "One change" : `${changes.length} changes`;
+  return (
+    <Card style={{ background: C.accentLight, border: "none", display: "grid", gap: 8, alignContent: "start" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: C.accentDark, letterSpacing: 0.3 }}>
+          REWRITTEN FOR NUTRITION
+        </span>
+        {(adjusted.rule_ids || []).map((id) => (
+          <Chip key={id} color={C.accent} bg={C.white}>
+            {id}
+          </Chip>
+        ))}
+      </div>
+      <p style={{ margin: 0, fontSize: 13.5, color: C.text, lineHeight: 1.65 }}>
+        {count} to this recipe, approved by a reviewer, so the nutrients already in it are easier
+        for the body to take up. These are the changes to make - the rules behind them are not
+        listed separately, because the recipe already follows them.
+      </p>
+      <button
+        type="button"
+        onClick={onShow}
+        style={{
+          justifySelf: "start",
+          border: "none",
+          borderRadius: 8,
+          padding: "7px 12px",
+          background: C.accent,
+          color: C.white,
+          fontSize: 12.5,
+          fontWeight: 700,
+          cursor: "pointer",
+        }}
+      >
+        See what changed
+      </button>
+    </Card>
+  );
+}
+
 function ReviewFlag({ rules }) {
   const flagged = rules.filter((r) => r.status === "needs_review");
   if (!flagged.length) return null;
@@ -152,6 +198,9 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
   // reviewVersion: that one is a reviewer correcting our own text, this one is
   // a model proposing a different recipe and a reviewer agreeing to part of it.
   const [adjusted, setAdjusted] = useState(null);
+  // Whether the rewrite card is open. Here rather than in the card because the
+  // banner in the hero opens it, and both have to agree on one answer.
+  const [showAdjusted, setShowAdjusted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [servings, setServings] = useState(4);
   const [activeTab, setActiveTab] = useState("Steps");
@@ -247,15 +296,36 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
     [recipe, focus]
   );
 
+  // The ingredient lines a rule points at. With the rules off the screen these
+  // would be a tint with nothing on the page to explain it.
   const highlightLineIds = useMemo(() => {
     const ids = new Set();
+    if (isRewritten(adjusted)) return [];
     (recipe?.matched_rules || []).forEach((rule) => {
       if (rule.applies_to?.type === "ingredients") {
         (rule.applies_to.line_ids || []).forEach((id) => ids.add(id));
       }
     });
     return [...ids];
-  }, [recipe]);
+  }, [recipe, adjusted]);
+
+  // An approved rewrite is this recipe's advice, so our own rule matches come
+  // off the screen rather than sitting beside it saying the same thing in the
+  // imperative. See rewritten.js for why the page contradicted itself without
+  // this.
+  const rewritten = isRewritten(adjusted);
+
+  const revealAdjusted = () => {
+    setShowAdjusted(true);
+    // Opening it is not enough: on a wide screen the card is in the third
+    // column and on a narrow one it is far down the page.
+    requestAnimationFrame(() => {
+      document.getElementById("adjusted-recipe")?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+  };
 
   if (loading) {
     return <WakingNotice what="the recipe" />;
@@ -344,7 +414,9 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
           </Card>
 
           <div style={{ display: "grid", gap: 18, alignContent: "start" }}>
-            {suggestions?.summary?.text ? (
+            {rewritten ? (
+              <RewriteBanner adjusted={adjusted} onShow={revealAdjusted} />
+            ) : suggestions?.summary?.text ? (
               <SummaryCard summary={suggestions.summary} reviewed={suggestions.source === "reviewed"} />
             ) : (
               <HeadlineRuleCard rule={headlineRule} />
@@ -369,6 +441,8 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
             recipe={recipe}
             activeTab={activeTab}
             onTabChange={setActiveTab}
+            rewritten={rewritten}
+            onShowAdjusted={revealAdjusted}
           />
 
           {/* The rewrite sits under the panel that explains the recipe rather
@@ -382,8 +456,14 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
               loading={!suggestions}
               onRegenerate={regenerate}
               regenerating={regenerating}
+              rewritten={rewritten}
             />
-            <AdjustedRecipe adjusted={adjusted} />
+            <AdjustedRecipe
+              id="adjusted-recipe"
+              adjusted={adjusted}
+              open={showAdjusted}
+              onToggle={() => setShowAdjusted((value) => !value)}
+            />
           </div>
         </div>
 

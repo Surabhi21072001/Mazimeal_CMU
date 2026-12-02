@@ -82,6 +82,39 @@ function Step({ step, ingredientNames, rules }) {
   );
 }
 
+// With a rewrite live, this tab's rule list is the advice the rewrite carried
+// out. Listing it again is the contradiction being removed, and an empty tab
+// reads as a fault, so the tab says where the advice went instead.
+function RewriteNote({ onShow }) {
+  return (
+    <div style={{ display: "grid", gap: 12, justifyItems: "start" }}>
+      <p style={{ margin: 0, fontSize: 13.5, color: C.text, lineHeight: 1.6 }}>
+        This recipe has been rewritten for nutrition and a reviewer approved the changes, so the
+        enhancements are in the recipe itself rather than listed here as things to remember while
+        you cook.
+      </p>
+      {onShow ? (
+        <button
+          type="button"
+          onClick={onShow}
+          style={{
+            border: "none",
+            borderRadius: 8,
+            padding: "7px 12px",
+            background: C.accent,
+            color: C.white,
+            fontSize: 12.5,
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Show what changed
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function Enhancements({ rules }) {
   if (!rules.length) {
     return (
@@ -100,7 +133,7 @@ function Enhancements({ rules }) {
   );
 }
 
-export default function StepsPanel({ recipe, activeTab, onTabChange }) {
+export default function StepsPanel({ recipe, activeTab, onTabChange, rewritten = false, onShowAdjusted }) {
   const ingredientNames = useMemo(() => {
     const map = new Map();
     (recipe.ingredients || []).forEach((item) => {
@@ -166,14 +199,20 @@ export default function StepsPanel({ recipe, activeTab, onTabChange }) {
                   key={step.step_number}
                   step={step}
                   ingredientNames={ingredientNames}
-                  rules={rulesByStep.get(step.step_number) || []}
+                  rules={rewritten ? [] : rulesByStep.get(step.step_number) || []}
                 />
               ))}
             </ol>
           </>
         ) : null}
 
-        {activeTab === "Variations & Enhancements" ? <Enhancements rules={enhancements} /> : null}
+        {activeTab === "Variations & Enhancements" ? (
+          rewritten ? (
+            <RewriteNote onShow={onShowAdjusted} />
+          ) : (
+            <Enhancements rules={enhancements} />
+          )
+        ) : null}
 
         {activeTab === "Notes" ? (
           <p style={{ margin: 0, fontSize: 13.5, color: C.subtext, lineHeight: 1.6 }}>

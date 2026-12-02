@@ -13,6 +13,10 @@ import { Card, Chip } from "./bits";
 // recipe is what somebody came for - so the headline says a change was made
 // and by which rules, and the before and after wait for a click.
 //
+// Whether it is open is the page's state, not this card's: the banner that
+// stands where the rule-based summary used to be opens this card and scrolls
+// to it, so two components have to agree on one answer.
+//
 // The changes are shown before and after rather than silently swapped into the
 // steps panel. A cook who is told "simmer the tomatoes in oil first" deserves
 // to see that it was not in the recipe they picked, and which rule asked for
@@ -102,8 +106,7 @@ function Reveal({ children, onClick, open }) {
   );
 }
 
-export default function AdjustedRecipe({ adjusted }) {
-  const [open, setOpen] = useState(false);
+export default function AdjustedRecipe({ adjusted, id, open = false, onToggle }) {
   const [full, setFull] = useState(false);
 
   const ingredients = adjusted?.recipe?.ingredients || [];
@@ -128,10 +131,10 @@ export default function AdjustedRecipe({ adjusted }) {
   const count = changes.length === 1 ? "One change" : `${changes.length} changes`;
 
   return (
-    <Card style={{ display: "grid", gap: 10, background: C.accentLight, border: "none" }}>
+    <Card id={id} style={{ display: "grid", gap: 10, background: C.accentLight, border: "none" }}>
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onClick={onToggle}
         aria-expanded={open}
         style={{
           display: "grid",
