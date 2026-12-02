@@ -42,6 +42,19 @@ const RESPONSIVE = NAV_RESPONSIVE + `
    column is reliably taller. */
 .enh-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 @media (max-width: 760px) { .enh-diff { grid-template-columns: 1fr; } }
+
+/* A file input draws its own button and its own "no file chosen", in the
+   language of the browser rather than the language of this page - so a
+   reviewer on a Chinese browser got one Chinese button in the middle of an
+   English screen, and no CSS can reach those two strings. The real input is
+   still here and still what opens the picker; it is moved out of sight rather
+   than display: none, so it keeps its place in the tab order, and the label
+   beside it takes the focus ring on its behalf. */
+.filepick { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden;
+            clip-path: inset(50%); white-space: nowrap; }
+.filepick-label { cursor: pointer; }
+.filepick:disabled + .filepick-label { cursor: default; opacity: 0.55; }
+.filepick:focus-visible + .filepick-label { outline: 2px solid #2F6F4E; outline-offset: 2px; }
 `;
 
 function Line({ text, tone }) {
@@ -749,6 +762,11 @@ function UploadBox({ onUploaded }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [model, setModel] = useState("");
+  // Shown in place of the browser's own "no file chosen", which is in the
+  // browser's language and unreachable from here. Kept after a successful
+  // upload: it says what was just sent, and the input itself is reset so the
+  // same file can be picked again.
+  const [chosen, setChosen] = useState("");
 
   const take = async (file) => {
     setError(null);
@@ -782,17 +800,41 @@ function UploadBox({ onUploaded }) {
         storing it, and refuses it with the reason if not.
       </p>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <input
-          ref={input}
-          type="file"
-          accept="application/json,.json"
-          disabled={busy}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) take(file);
-          }}
-          style={{ fontSize: 12.5, color: C.subtext }}
-        />
+        <span style={{ display: "flex", gap: 9, alignItems: "center", flexWrap: "wrap" }}>
+          <input
+            ref={input}
+            id="enh-file"
+            className="filepick"
+            type="file"
+            accept="application/json,.json"
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setChosen(file.name);
+              take(file);
+            }}
+          />
+          <label
+            htmlFor="enh-file"
+            className="filepick-label"
+            style={{
+              display: "inline-block",
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: `1px solid ${busy ? C.border : C.accent}`,
+              background: busy ? C.bg : C.white,
+              color: busy ? C.dim : C.accentDark,
+              fontSize: 12.5,
+              fontWeight: 700,
+            }}
+          >
+            Choose a JSON file
+          </label>
+          <span style={{ fontSize: 12, color: chosen ? C.text : C.muted }}>
+            {chosen || "no file chosen yet"}
+          </span>
+        </span>
         <input
           value={model}
           onChange={(event) => setModel(event.target.value)}
