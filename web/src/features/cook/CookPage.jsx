@@ -38,7 +38,38 @@ const RESPONSIVE = NAV_RESPONSIVE + `
 }
 `;
 
-function HeadlineRuleCard({ rule }) {
+// A row inside the rules card rather than a card of its own. Two cards in the
+// hero said the same thing twice: what changed belongs to the rewrite's own
+// card at the foot of the page, and all the hero has to do is say which recipe
+// the rules above were judged against, and offer the way down to it.
+function CheckedAgainstRewrite({ onShow }) {
+  return (
+    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <button
+        type="button"
+        onClick={onShow}
+        style={{
+          border: "none",
+          borderRadius: 8,
+          padding: "6px 11px",
+          background: C.accent,
+          color: C.white,
+          fontSize: 12,
+          fontWeight: 700,
+          cursor: "pointer",
+          whiteSpace: "nowrap",
+        }}
+      >
+        See what changed
+      </button>
+      <span style={{ flex: 1, minWidth: 150, fontSize: 11, color: C.subtext, lineHeight: 1.5 }}>
+        Judged against the approved rewrite of this recipe, not the published steps.
+      </span>
+    </div>
+  );
+}
+
+function HeadlineRuleCard({ rule, rewritten, onShowChanges }) {
   if (!rule) return null;
   const status = statusOf(rule);
   return (
@@ -55,11 +86,12 @@ function HeadlineRuleCard({ rule }) {
         <span style={{ fontSize: 11.5, fontWeight: 700, color: status.color }}>{status.label}</span>
         <SourceLink href={rule.source_url} />
       </div>
+      {rewritten ? <CheckedAgainstRewrite onShow={onShowChanges} /> : null}
     </Card>
   );
 }
 
-function SummaryCard({ summary, reviewed }) {
+function SummaryCard({ summary, reviewed, rewritten, onShowChanges }) {
   // Long by design now: covering every rule is worth more than fitting in a
   // fixed box, so the box gives way instead of the content.
   const [open, setOpen] = useState(false);
@@ -115,53 +147,7 @@ function SummaryCard({ summary, reviewed }) {
             ? "Written from every rule that applies to this recipe."
             : "Taken straight from the rules that apply to this recipe."}
       </span>
-    </Card>
-  );
-}
-
-// What stands where the rule-based summary used to, once a rewrite is live.
-// That summary told a cook what to change about this recipe; here it has been
-// changed already, so this says so and hands over to the card at the foot of
-// the third column that carries the changes themselves.
-function RewriteBanner({ adjusted, onShow, stepsShown }) {
-  const changes = adjusted.change_log || [];
-  const count = changes.length === 1 ? "One change" : `${changes.length} changes`;
-  return (
-    <Card style={{ background: C.accentLight, border: "none", display: "grid", gap: 8, alignContent: "start" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: C.accentDark, letterSpacing: 0.3 }}>
-          REWRITTEN FOR NUTRITION
-        </span>
-        {(adjusted.rule_ids || []).map((id) => (
-          <Chip key={id} color={C.accent} bg={C.white}>
-            {id}
-          </Chip>
-        ))}
-      </div>
-      <p style={{ margin: 0, fontSize: 13.5, color: C.text, lineHeight: 1.65 }}>
-        {count} to this recipe, approved by a reviewer, so the nutrients already in it are easier
-        for the body to take up.{" "}
-        {stepsShown
-          ? "The steps below are the rewritten ones, and each one that changed says so."
-          : "The whole rewritten recipe is in the card at the foot of this page."}
-      </p>
-      <button
-        type="button"
-        onClick={onShow}
-        style={{
-          justifySelf: "start",
-          border: "none",
-          borderRadius: 8,
-          padding: "7px 12px",
-          background: C.accent,
-          color: C.white,
-          fontSize: 12.5,
-          fontWeight: 700,
-          cursor: "pointer",
-        }}
-      >
-        See what changed
-      </button>
+      {rewritten ? <CheckedAgainstRewrite onShow={onShowChanges} /> : null}
     </Card>
   );
 }
@@ -429,21 +415,23 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
           </Card>
 
           <div style={{ display: "grid", gap: 18, alignContent: "start" }}>
-            {/* Both, not one or the other. The banner is what the rewrite did;
-                the summary is what our own rules say about the recipe the
-                rewrite produced - including the inhibitor and glycemic rules
-                the AI pipeline never loads. */}
-            {rewritten ? (
-              <RewriteBanner
-                adjusted={adjusted}
-                onShow={revealAdjusted}
-                stepsShown={Boolean(alignedSteps)}
-              />
-            ) : null}
+            {/* One card. Our own rules are what it says, judged against the
+                rewrite where there is one; the rewrite's own card at the foot
+                of the page is what changed, and the row inside this one is the
+                way down to it. */}
             {suggestions?.summary?.text ? (
-              <SummaryCard summary={suggestions.summary} reviewed={suggestions.source === "reviewed"} />
-            ) : rewritten ? null : (
-              <HeadlineRuleCard rule={headlineRule} />
+              <SummaryCard
+                summary={suggestions.summary}
+                reviewed={suggestions.source === "reviewed"}
+                rewritten={rewritten}
+                onShowChanges={revealAdjusted}
+              />
+            ) : (
+              <HeadlineRuleCard
+                rule={headlineRule}
+                rewritten={rewritten}
+                onShowChanges={revealAdjusted}
+              />
             )}
             <ReviewFlag rules={recipe.matched_rules || []} />
           </div>
