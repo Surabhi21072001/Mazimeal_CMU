@@ -16,6 +16,7 @@ import WakingNotice from "../../shared/components/WakingNotice";
 import { Card, Chip, RuleChip, SourceBadge, SourceLink } from "./bits";
 import { pickFocusNutrient } from "./focusNutrient";
 import { isRewritten } from "./rewritten";
+import { alignSteps } from "./adjustedSteps";
 import { headlineKicker, pickHeadlineRule, statusOf } from "./ruleStatus";
 import TopNav, { NAV_RESPONSIVE } from "../../shared/components/TopNav";
 import ProfileStrip from "../../shared/components/ProfileStrip";
@@ -122,7 +123,7 @@ function SummaryCard({ summary, reviewed }) {
 // That summary told a cook what to change about this recipe; here it has been
 // changed already, so this says so and hands over to the card at the foot of
 // the third column that carries the changes themselves.
-function RewriteBanner({ adjusted, onShow }) {
+function RewriteBanner({ adjusted, onShow, stepsShown }) {
   const changes = adjusted.change_log || [];
   const count = changes.length === 1 ? "One change" : `${changes.length} changes`;
   return (
@@ -139,8 +140,10 @@ function RewriteBanner({ adjusted, onShow }) {
       </div>
       <p style={{ margin: 0, fontSize: 13.5, color: C.text, lineHeight: 1.65 }}>
         {count} to this recipe, approved by a reviewer, so the nutrients already in it are easier
-        for the body to take up. These are the changes to make - the rules behind them are not
-        listed separately, because the recipe already follows them.
+        for the body to take up.{" "}
+        {stepsShown
+          ? "The steps below are the rewritten ones, and each one that changed says so."
+          : "The rules behind them are not listed separately, because the recipe already follows them."}
       </p>
       <button
         type="button"
@@ -283,6 +286,13 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
   };
 
   const member = household?.members?.[0];
+
+  // An approved rewrite is this recipe's advice, so our own rule matches come
+  // off the screen rather than sitting beside it saying the same thing in the
+  // imperative. See rewritten.js for why the page contradicted itself without
+  // this.
+  const rewritten = isRewritten(adjusted);
+
   const focus = useMemo(
     () => pickFocusNutrient(recipe, member, focusNutrient),
     [recipe, member, focusNutrient]
@@ -300,20 +310,27 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
   // would be a tint with nothing on the page to explain it.
   const highlightLineIds = useMemo(() => {
     const ids = new Set();
-    if (isRewritten(adjusted)) return [];
+    if (rewritten) return [];
     (recipe?.matched_rules || []).forEach((rule) => {
       if (rule.applies_to?.type === "ingredients") {
         (rule.applies_to.line_ids || []).forEach((id) => ids.add(id));
       }
     });
     return [...ids];
-  }, [recipe, adjusted]);
+  }, [recipe, rewritten]);
 
-  // An approved rewrite is this recipe's advice, so our own rule matches come
-  // off the screen rather than sitting beside it saying the same thing in the
-  // imperative. See rewritten.js for why the page contradicted itself without
-  // this.
-  const rewritten = isRewritten(adjusted);
+  // The rewritten steps in this recipe's own structure, so the steps panel can
+  // show the recipe a cook is meant to follow rather than the one it replaced.
+  // null where the rewrite and the recipe are not step-for-step: see
+  // adjustedSteps.js, which would rather show nothing than line up the wrong
+  // two steps.
+  const alignedSteps = useMemo(
+    () =>
+      rewritten
+        ? alignSteps(recipe?.steps, adjusted?.recipe?.steps, adjusted?.change_log)
+        : null,
+    [rewritten, recipe, adjusted]
+  );
 
   const revealAdjusted = () => {
     setShowAdjusted(true);
@@ -415,7 +432,11 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
 
           <div style={{ display: "grid", gap: 18, alignContent: "start" }}>
             {rewritten ? (
-              <RewriteBanner adjusted={adjusted} onShow={revealAdjusted} />
+              <RewriteBanner
+                adjusted={adjusted}
+                onShow={revealAdjusted}
+                stepsShown={Boolean(alignedSteps)}
+              />
             ) : suggestions?.summary?.text ? (
               <SummaryCard summary={suggestions.summary} reviewed={suggestions.source === "reviewed"} />
             ) : (
@@ -443,6 +464,7 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
             onTabChange={setActiveTab}
             rewritten={rewritten}
             onShowAdjusted={revealAdjusted}
+            aligned={alignedSteps}
           />
 
           {/* The rewrite sits under the panel that explains the recipe rather
@@ -463,6 +485,7 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
               adjusted={adjusted}
               open={showAdjusted}
               onToggle={() => setShowAdjusted((value) => !value)}
+              stepsShown={Boolean(alignedSteps)}
             />
           </div>
         </div>

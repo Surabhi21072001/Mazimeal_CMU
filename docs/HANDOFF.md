@@ -272,7 +272,7 @@ reviewer list; test-account passwords are deliberately not in the repository.
 | Job | What it does |
 |---|---|
 | `secrets` | Fails if `.env` is tracked or a password-shaped string is committed |
-| `web build` | `npm ci && npm run build` on Node 22 |
+| `web build` | `npm ci && npm test && npm run build` on Node 22. `npm test` is `node --test`, no framework installed — 20 tests over `web/src/features/cook/adjustedSteps.js`, the rules that place a rewrite onto the recipe a cook reads |
 | `python tests` | `pytest tests -q` — 519 pass, 171 skip, no database needed |
 | `schema loads` | Loads every `schema/[0-9][0-9]_*.sql` into a clean Postgres 16 and runs `99_validate.sql` |
 

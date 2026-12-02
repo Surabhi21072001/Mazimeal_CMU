@@ -38,6 +38,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefix web
+      # The rules that lay a rewrite over a recipe decide what a cook reads,
+      # and they are derived from the pipeline's text rather than given by it.
+      # Node's own runner, so this adds no dependency to install.
+      - run: npm test --prefix web
       - run: npm run build --prefix web
 
   # Blocking. The suite runs without a database: the tests that need one skip

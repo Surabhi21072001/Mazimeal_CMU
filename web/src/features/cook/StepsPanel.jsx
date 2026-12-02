@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { Card, Chip } from "./bits";
 import RuleRow from "./RuleRow";
@@ -21,6 +21,52 @@ function highlight(text, names) {
     ) : (
       <span key={index}>{part}</span>
     )
+  );
+}
+
+// A step the rewrite changed, said at the step rather than in a list
+// somewhere else: a cook following step 2 is the person who needs to know
+// that step 2 is not what the recipe shipped with, and which rule asked.
+function Rewritten({ step }) {
+  return (
+    <details className="rule-row" style={{ marginTop: 8 }}>
+      <summary
+        style={{
+          cursor: "pointer",
+          listStyle: "none",
+          display: "flex",
+          gap: 8,
+          alignItems: "center",
+          flexWrap: "wrap",
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className="chev"
+          style={{ color: C.accent, fontSize: 9, flex: "none", display: "inline-block" }}
+        >
+          ▶
+        </span>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: C.accentDark }}>
+          rewritten for nutrition
+        </span>
+        {(step.rule_ids || []).map((id) => (
+          <Chip key={id} color={C.accent} bg={C.accentLight}>
+            {id}
+          </Chip>
+        ))}
+      </summary>
+      <div style={{ display: "grid", gap: 2, marginTop: 6, paddingLeft: 17 }}>
+        <span style={{ fontSize: 10, fontWeight: 700, color: C.muted, letterSpacing: 0.3 }}>
+          THE RECIPE AS PUBLISHED
+        </span>
+        <span
+          style={{ fontSize: 12.5, color: C.subtext, lineHeight: 1.55, textDecoration: "line-through" }}
+        >
+          {step.was}
+        </span>
+      </div>
+    </details>
   );
 }
 
@@ -70,6 +116,7 @@ function Step({ step, ingredientNames, rules }) {
         <p style={{ margin: "4px 0 0", fontSize: 13.5, color: C.text, lineHeight: 1.6 }}>
           {highlight(step.instruction, names)}
         </p>
+        {step.changed ? <Rewritten step={step} /> : null}
         {rules.length ? (
           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
             {rules.map((rule) => (
@@ -133,7 +180,19 @@ function Enhancements({ rules }) {
   );
 }
 
-export default function StepsPanel({ recipe, activeTab, onTabChange, rewritten = false, onShowAdjusted }) {
+export default function StepsPanel({
+  recipe,
+  activeTab,
+  onTabChange,
+  rewritten = false,
+  onShowAdjusted,
+  // The rewritten steps in this recipe's own structure, or null where they
+  // could not be laid over it. See adjustedSteps.js.
+  aligned = null,
+}) {
+  // A cook can always read the recipe as published. Nothing is hidden by
+  // showing the rewrite; it is just which one is in front by default.
+  const [asPublished, setAsPublished] = useState(false);
   const ingredientNames = useMemo(() => {
     const map = new Map();
     (recipe.ingredients || []).forEach((item) => {
@@ -158,6 +217,9 @@ export default function StepsPanel({ recipe, activeTab, onTabChange, rewritten =
   }, [recipe]);
 
   const enhancements = (recipe.matched_rules || []).filter((rule) => rule.status !== "satisfied");
+
+  const shown = aligned && !asPublished ? aligned : recipe.steps;
+  const changedCount = (aligned || []).filter((step) => step.changed).length;
 
   return (
     <Card style={{ padding: 0, overflow: "hidden" }}>
@@ -190,11 +252,43 @@ export default function StepsPanel({ recipe, activeTab, onTabChange, rewritten =
       <div style={{ padding: 20 }}>
         {activeTab === "Steps" ? (
           <>
-            <div style={{ marginBottom: 14 }}>
-              <span style={{ fontSize: 12, color: C.muted }}>{recipe.steps.length} steps</span>
+            <div
+              style={{
+                marginBottom: 14,
+                display: "flex",
+                gap: 10,
+                alignItems: "baseline",
+                flexWrap: "wrap",
+              }}
+            >
+              <span style={{ fontSize: 12, color: C.muted }}>
+                {recipe.steps.length} steps
+                {aligned
+                  ? asPublished
+                    ? " · as published"
+                    : ` · ${changedCount} rewritten for nutrition`
+                  : ""}
+              </span>
+              {aligned ? (
+                <button
+                  type="button"
+                  onClick={() => setAsPublished((value) => !value)}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    padding: 0,
+                    color: C.accentDark,
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {asPublished ? "Show the rewritten steps" : "Show the recipe as published"}
+                </button>
+              ) : null}
             </div>
             <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 18 }}>
-              {recipe.steps.map((step) => (
+              {shown.map((step) => (
                 <Step
                   key={step.step_number}
                   step={step}

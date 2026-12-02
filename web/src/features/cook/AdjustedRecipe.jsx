@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { Card, Chip } from "./bits";
+import { changeLocation, ingredientChanges } from "./adjustedSteps";
 
 // The one approved rewrite of this recipe, shown to whoever is cooking.
 //
@@ -22,9 +23,12 @@ import { Card, Chip } from "./bits";
 // to see that it was not in the recipe they picked, and which rule asked for
 // it. The whole adjusted recipe is one more click away for cooking from.
 //
-// The steps here are plain strings. The steps panel's own rendering hangs rule
-// badges and ingredient highlights off line ids the rewrite does not carry, so
-// the two lists are deliberately not merged.
+// Where the rewrite is step-for-step with the recipe, the steps panel shows
+// the rewritten steps in the recipe's own structure and this card does not
+// list them a second time; it is then the record of what changed and why.
+// Where it is not - a rewrite that adds or drops a step - position means
+// different things on the two sides, so the panel keeps the recipe as
+// published and the whole rewritten recipe is readable here instead.
 
 function kindOf(change) {
   const before = (change.text_before || "").trim();
@@ -61,7 +65,7 @@ function Line({ label, text, tone, strike }) {
   );
 }
 
-function Change({ change, where }) {
+function Change({ change, where, location }) {
   const kind = kindOf(change);
   const before = (change.text_before || "").trim();
   const after = (change.text_after || "").trim();
@@ -69,7 +73,7 @@ function Change({ change, where }) {
     <div style={{ display: "grid", gap: 6, padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
         <span style={{ fontSize: 10.5, fontWeight: 700, color: C.accentDark, letterSpacing: 0.3 }}>
-          {kind} {where}
+          {kind} {location || where}
         </span>
         {(change.rule_ids || []).map((id) => (
           <Chip key={id} color={C.accent} bg={C.white}>
@@ -79,6 +83,32 @@ function Change({ change, where }) {
       </div>
       {before ? <Line label="WAS" text={before} tone={C.subtext} strike={!!after} /> : null}
       {after ? <Line label="NOW" text={after} tone={C.text} /> : null}
+    </div>
+  );
+}
+
+// An ingredient line the rewrite carries that the recipe does not, and that
+// no change in the log explains. It is still part of what a reviewer
+// approved, so it is not dropped; it is also not evidence of a rule, so it is
+// not dressed up as a change. See ingredientChanges in adjustedSteps.js.
+function Unexplained({ lines }) {
+  if (!lines.length) return null;
+  return (
+    <div style={{ display: "grid", gap: 3, padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
+      <span style={{ fontSize: 10, fontWeight: 700, color: C.muted, letterSpacing: 0.3 }}>
+        ALSO IN THE REWRITE{"’"}S INGREDIENT LIST
+      </span>
+      {lines.map((item) => (
+        <span key={item.line} style={{ fontSize: 12.5, color: C.text, lineHeight: 1.55 }}>
+          {item.kind === "dropped" ? "− " : "+ "}
+          {item.line}
+        </span>
+      ))}
+      <span style={{ fontSize: 11, color: C.subtext, lineHeight: 1.5 }}>
+        No change in the log accounts for{" "}
+        {lines.length === 1 ? "this line" : "these lines"}, so no rule is claimed for{" "}
+        {lines.length === 1 ? "it" : "them"}.
+      </span>
     </div>
   );
 }
@@ -106,7 +136,7 @@ function Reveal({ children, onClick, open }) {
   );
 }
 
-export default function AdjustedRecipe({ adjusted, id, open = false, onToggle }) {
+export default function AdjustedRecipe({ adjusted, id, open = false, onToggle, stepsShown = false }) {
   const [full, setFull] = useState(false);
 
   const ingredients = adjusted?.recipe?.ingredients || [];
@@ -124,6 +154,20 @@ export default function AdjustedRecipe({ adjusted, id, open = false, onToggle })
     const text = ((change.text_after || change.text_before) || "").trim().toLowerCase();
     return ingredientSet.has(text) ? "ingredient" : "step";
   };
+
+  // "step 2 of 10", derived from the text the change quotes - see
+  // adjustedSteps.js. null where it could not be derived, and the change is
+  // then shown without a number rather than with a guessed one.
+  const locationOf = (change) =>
+    whereOf(change) === "step" ? changeLocation(change, adjusted?.original?.steps) : null;
+
+  // Only the lines the change log does not explain. An explained one is
+  // already in the list above as an added or dropped ingredient.
+  const unexplained = ingredientChanges(
+    adjusted?.original?.ingredients,
+    adjusted?.recipe?.ingredients,
+    changes
+  ).filter((item) => !item.explained);
 
   if (!adjusted || !changes.length) return null;
 
@@ -171,15 +215,28 @@ export default function AdjustedRecipe({ adjusted, id, open = false, onToggle })
         <>
           <div style={{ display: "grid" }}>
             {changes.map((change, index) => (
-              <Change key={index} change={change} where={whereOf(change)} />
+              <Change
+                key={index}
+                change={change}
+                where={whereOf(change)}
+                location={locationOf(change)}
+              />
             ))}
+            <Unexplained lines={unexplained} />
           </div>
 
-          <Reveal open={full} onClick={() => setFull((value) => !value)}>
-            {full ? "Hide the adjusted recipe" : "Show the whole adjusted recipe"}
-          </Reveal>
+          {stepsShown ? (
+            <span style={{ fontSize: 11.5, color: C.accentDark, lineHeight: 1.5, fontWeight: 600 }}>
+              The steps on this page are these ones. Each rewritten step says so where it stands,
+              and the steps panel can show the recipe as published instead.
+            </span>
+          ) : (
+            <Reveal open={full} onClick={() => setFull((value) => !value)}>
+              {full ? "Hide the adjusted recipe" : "Show the whole adjusted recipe"}
+            </Reveal>
+          )}
 
-          {full ? (
+          {full && !stepsShown ? (
             <div style={{ display: "grid", gap: 12, background: C.white, borderRadius: 10, padding: 12 }}>
               <div style={{ display: "grid", gap: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: C.muted, letterSpacing: 0.3 }}>
