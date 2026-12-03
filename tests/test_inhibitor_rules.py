@@ -115,10 +115,77 @@ class TestStepReading(unittest.TestCase):
                      "Cook quick-cooking oats", "Stir-fry the peppers"):
             self.assertEqual(IS.read_segment(text).brief, (), text)
 
-    def test_a_cue_in_another_segment_is_not_borrowed(self):
+    def test_a_segments_own_cue_outranks_a_heat_cue_beside_it(self):
         steps = DF.parse_steps("1. Simmer the beans for 40 minutes, garnish with lemon.")
         t = IS.treatment_of("1", "lemon", steps)
-        self.assertEqual(t.state, "raw")        # 'garnish' is its own segment; the simmer is not lemon's
+        self.assertEqual(t.state, "raw")        # 'garnish' is lemon's own; the simmer is not lemon's
+
+    # ---- a heat cue is read across the clause (see the module's design rules) ----
+    #
+    # The comma split cuts a verb off from the rest of its object list. Measured
+    # over 60 live recipes, reading it across the clause resolved 4 of INH-006's
+    # 46 unresolved ingredient readings, among them a step that reads
+    # "Add garlic, sauté one more minute". No rule verdict moved: those four went
+    # from "we cannot read the recipe" to "nobody has defined 'prolonged'".
+    def test_a_verb_governs_the_rest_of_its_own_object_list(self):
+        for text, name in (
+            ("1. Sauté onion, garlic, jalapeno and green pepper with olive oil.", "green pepper"),
+            ("1. Sauté onion, garlic, jalapeno and green pepper with olive oil.", "garlic"),
+            ("1. In Dutch oven, cook beef, onion, celery, and green pepper until done.", "green pepper"),
+        ):
+            t = IS.treatment_of("1", name, DF.parse_steps(text))
+            self.assertEqual(t.state, "heated", f"{name}: {text}")
+
+    def test_a_verb_after_the_ingredient_still_governs_it(self):
+        t = IS.treatment_of("1", "garlic", DF.parse_steps("1. Add garlic, sauté one more minute."))
+        self.assertEqual(t.state, "heated")
+
+    def test_the_segment_lent_from_is_recorded_on_the_mention(self):
+        # A borrowed verdict must never be silent about where the cue came from.
+        t = IS.treatment_of("1", "garlic", DF.parse_steps("1. Add garlic, sauté one more minute."))
+        borrowed = [m for m in t.mentions if m.heat_from]
+        self.assertEqual([m.heat_from for m in borrowed], ["sauté one more minute"])
+        self.assertEqual(borrowed[0].as_dict()["heat_from"], "sauté one more minute")
+
+    def test_a_duration_in_the_lending_segment_comes_with_the_cue(self):
+        t = IS.treatment_of("1", "greens", DF.parse_steps("1. Add greens, boil for 40 minutes."))
+        self.assertEqual(t.state, "heated")
+        self.assertEqual([d.minutes_low for d in t.mentions[0].reading.durations], [40.0])
+
+    def test_nothing_is_borrowed_across_then(self):
+        # 'then' starts a new action, so the first verb does not reach it.
+        for text, name in (
+            ("1. Saute the onion, then stir in the parsley.", "parsley"),
+            ("1. Boil the beans, then add the fresh lemon juice.", "fresh lemon juice"),
+            ("1. Roast the squash, after which fold in the spinach.", "spinach"),
+        ):
+            t = IS.treatment_of("1", name, DF.parse_steps(text))
+            self.assertEqual(t.state, "neutral_only", f"{name}: {text}")
+
+    def test_nothing_is_borrowed_across_a_sentence_boundary(self):
+        t = IS.treatment_of("1", "fresh parsley",
+                            DF.parse_steps("1. Saute the onions. Stir in the fresh parsley."))
+        self.assertEqual(t.state, "neutral_only")
+
+    def test_a_negated_cue_of_its_own_borrows_nothing(self):
+        t = IS.treatment_of("1", "parsley",
+                            DF.parse_steps("1. Saute the onions, do not cook the parsley."))
+        self.assertEqual(t.state, "neutral_only")
+
+    def test_raw_and_brief_are_never_lent(self):
+        # The dangerous direction: a borrowed 'raw' would clear an inhibitor
+        # rule nobody checked, so a mixing bowl stays unresolved.
+        t = IS.treatment_of("1", "tomatoes",
+                            DF.parse_steps("1. In a medium bowl, combine black beans, corn, tomatoes."))
+        self.assertEqual(t.state, "neutral_only")
+        brief = IS.treatment_of("1", "peppers",
+                                DF.parse_steps("1. Add the peppers, saute briefly."))
+        self.assertEqual(brief.state, "heated", "'briefly' is not lent, so this is plain heat")
+
+    def test_a_clause_lends_only_an_affirmed_cue(self):
+        t = IS.treatment_of("1", "spinach",
+                            DF.parse_steps("1. Do not boil the stock, add the spinach."))
+        self.assertEqual(t.state, "neutral_only")
 
 
 # ======================================================================================

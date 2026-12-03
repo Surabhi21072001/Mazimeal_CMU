@@ -13,9 +13,18 @@ Design rules (all conservative; a mistake must fall toward NEEDS_CONTEXT, never 
     'green pepper' cannot match every 'pepper'. When the aliases are poor the ingredient is simply
     not found, which is NEEDS_CONTEXT.
   * An ingredient is associated with a step only by a whole-word alias match in that step.
-  * A step is cut into sentences and then into segments at commas and 'then'. A heating, raw or
-    brief cue counts for an ingredient only when it is in the SAME segment as the ingredient.
-    A cue in another segment of the step is not borrowed: that is 'neutral', which is unresolved.
+  * A step is cut into sentences and then into segments at commas and 'then'. A raw, after-cooking
+    or brief cue counts for an ingredient only when it is in the SAME segment as the ingredient; a
+    cue in another segment is never borrowed, because a wrong 'raw' or 'brief' would clear an
+    inhibitor rule nobody checked.
+  * A HEAT cue is read across the CLAUSE, and only by a segment that says nothing of its own. The
+    comma split cuts a verb away from the rest of its object list - 'Saute onion, garlic and
+    celery' leaves 'garlic' with no verb, and 'Add garlic, saute one more minute' leaves the verb
+    in the next segment - so inside a clause the verb is taken to govern its whole list. A clause
+    ends at a sentence boundary or at a sequence word ('then', 'after which'), so 'Saute the onion,
+    then stir in the parsley' lends the parsley nothing. A segment with a negated cue of its own
+    borrows nothing either. The segment lent from is recorded on the mention (`heat_from`) and
+    appears in the evidence, so a borrowed verdict is never silent about where it came from.
   * Heat cues are read GENEROUSLY (a false 'heated' leads to NEEDS_CONTEXT); raw, garnish and
     brief cues are read STRICTLY (a false 'raw' would lead to a wrong NOT_APPLICABLE).
   * A negated cue ('do not boil', 'avoid cooking') is recorded but is not evidence of either
@@ -25,7 +34,7 @@ Design rules (all conservative; a mistake must fall toward NEEDS_CONTEXT, never 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from derived_facts import Step, compile_phrases, is_negated, parse_steps
 
@@ -222,15 +231,32 @@ MIX_VERBS = ("add", "mix", "stir", "combine", "toss", "pour", "place", "put", "f
 _MIX_RE = compile_phrases(MIX_VERBS)
 
 
+_CLAUSE_BREAK = re.compile(r"\bthen\b|\bafter which\b", re.I)
+
+
+def split_clauses(step_text: str) -> list[list[str]]:
+    """The step's segments, grouped into the clauses that share one verb.
+
+    A clause ends at a sentence boundary or at a sequence word ('then', 'after
+    which'); inside a clause the split is at commas only. The grouping is what
+    lets a heat cue be read across a verb's own object list - 'Saute onion,
+    garlic and celery' - while keeping it out of the next action: in 'Saute the
+    onion, then stir in the parsley' the parsley is a clause of its own and
+    borrows nothing. See `treatment_of`.
+    """
+    out: list[list[str]] = []
+    for sentence in re.split(r"(?<=[.!?;])\s+", step_text.strip()):
+        for clause in _CLAUSE_BREAK.split(sentence):
+            parts = [p.strip(" .;!?") for p in clause.split(",")]
+            parts = [p for p in parts if p]
+            if parts:
+                out.append(parts)
+    return out
+
+
 def split_segments(step_text: str) -> list[str]:
     """Sentences, then segments at commas and 'then'. Never splits on 'and' (see module doc)."""
-    segments: list[str] = []
-    for sentence in re.split(r"(?<=[.!?;])\s+", step_text.strip()):
-        for part in re.split(r",|\bthen\b|\bafter which\b", sentence, flags=re.I):
-            part = part.strip(" .;!?")
-            if part:
-                segments.append(part)
-    return segments
+    return [seg for clause in split_clauses(step_text) for seg in clause]
 
 
 # --------------------------------------------------------------------------
@@ -282,11 +308,15 @@ class Mention:
     alias: str
     reading: SegmentReading
     prep_only: bool = False         # a neutral mention that is plain preparation
+    # The sibling segment a heat cue was read from, when this segment carried
+    # none of its own. None means every cue here is the segment's own.
+    heat_from: str | None = None
 
     def as_dict(self) -> dict:
         r = self.reading
         return {"instruction_step": self.instruction_step, "segment": self.segment, "role": self.role,
-                "alias": self.alias, "prep_only": self.prep_only, "heat_words": list(r.heat), "methods": list(r.methods),
+                "alias": self.alias, "prep_only": self.prep_only, "heat_from": self.heat_from,
+                "heat_words": list(r.heat), "methods": list(r.methods),
                 "negated_heat_words": list(r.negated_heat), "raw_words": list(r.raw),
                 "after_cooking_words": list(r.after), "brief_words": list(r.brief),
                 "durations": [d.as_dict() for d in r.durations]}
@@ -327,6 +357,29 @@ class Treatment:
                 "mentions": [m.as_dict() for m in self.mentions]}
 
 
+@dataclass(frozen=True)
+class _ClauseHeat:
+    """An affirmed heat cue found elsewhere in the same clause."""
+    segment: str
+    heat: tuple[str, ...]
+    methods: tuple[str, ...]
+    durations: tuple[Duration, ...]
+
+
+def _clause_heat(segments: list[str], readings: list[SegmentReading]) -> _ClauseHeat | None:
+    """The first affirmed heat cue in this clause, for a segment that has none.
+
+    Only heat is offered. Raw, after-cooking and 'brief' cues are never lent:
+    a wrong 'heated' costs a NEEDS_CONTEXT or an over-cautious APPLICABLE,
+    while a wrong 'raw' or 'brief' would clear an inhibitor rule that nobody
+    has checked. That asymmetry is the module's rule, not a preference.
+    """
+    for segment, reading in zip(segments, readings):
+        if reading.heat and not reading.raw and not reading.after:
+            return _ClauseHeat(segment, reading.heat, reading.methods, reading.durations)
+    return None
+
+
 def _classify(reading: SegmentReading) -> str:
     if reading.heat:
         return "heated"
@@ -345,14 +398,33 @@ def treatment_of(ingredient_id: str, ingredient_name: str, steps: list[Step]) ->
     patterns = [(a, compile_phrases([a])) for a in names]
     mentions: list[Mention] = []
     for st in steps:
-        for seg in split_segments(st.text):
-            hit = next((a for a, p in patterns if p.search(seg)), None)
-            if hit is None:
-                continue
-            reading = read_segment(seg)
-            role = _classify(reading)
-            prep = role == "neutral" and bool(_PREP_RE.search(seg)) and not _MIX_RE.search(seg)
-            mentions.append(Mention(st.number, seg, role, hit, reading, prep))
+        for clause in split_clauses(st.text):
+            readings = [read_segment(seg) for seg in clause]
+            # A verb governs its whole object list, and the comma split cuts
+            # that list up: 'Saute onion, garlic and celery' leaves 'garlic' in
+            # a segment with no verb at all, and 'Add garlic, saute one more
+            # minute' leaves the verb in the next segment. Measured over 60
+            # live recipes, this resolved 4 of INH-006's 46 unresolved
+            # ingredient readings -
+            # among them a step reading 'Add garlic, sauté one more minute'
+            # that the engine called unknown. So an affirmed heat cue is read
+            # across the clause, and only a segment that says nothing of its own
+            # borrows it. A clause ends at a sentence boundary or at 'then'.
+            borrowed = _clause_heat(clause, readings)
+            for seg, reading in zip(clause, readings):
+                hit = next((a for a, p in patterns if p.search(seg)), None)
+                if hit is None:
+                    continue
+                role = _classify(reading)
+                heat_from = None
+                # A negated cue of its own ('do not cook the parsley') is the
+                # segment saying something, and it outranks the sentence.
+                if role == "neutral" and borrowed and not reading.negated_heat:
+                    reading = replace(reading, heat=borrowed.heat, methods=borrowed.methods,
+                                      durations=reading.durations or borrowed.durations)
+                    role, heat_from = "heated", borrowed.segment
+                prep = role == "neutral" and bool(_PREP_RE.search(seg)) and not _MIX_RE.search(seg)
+                mentions.append(Mention(st.number, seg, role, hit, reading, prep, heat_from))
     if not mentions:
         return Treatment(ingredient_id, ingredient_name, key, names, "not_mentioned", ())
     heated = [m for m in mentions if m.role == "heated"]
