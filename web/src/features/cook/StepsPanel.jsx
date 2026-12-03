@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { C } from "../../shared/theme/colors";
 import { Card, Chip } from "./bits";
 import RuleRow from "./RuleRow";
+import { countLabel, groupRules, ruleProminence } from "./ruleStatus";
 
 const TABS = ["Steps", "Variations & Enhancements", "Notes"];
 
@@ -70,7 +71,7 @@ function Rewritten({ step }) {
   );
 }
 
-function Step({ step, ingredientNames, rules }) {
+function Step({ step, ingredientNames, rules, focusNutrient }) {
   const names = (step.ingredient_line_ids || [])
     .map((id) => ingredientNames.get(id))
     .filter(Boolean);
@@ -120,7 +121,11 @@ function Step({ step, ingredientNames, rules }) {
         {rules.length ? (
           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
             {rules.map((rule) => (
-              <RuleRow key={rule.rule_id} rule={rule} />
+              <RuleRow
+                key={rule.rule_id}
+                rule={rule}
+                weight={ruleProminence(rule, focusNutrient)}
+              />
             ))}
           </div>
         ) : null}
@@ -129,7 +134,16 @@ function Step({ step, ingredientNames, rules }) {
   );
 }
 
-function Enhancements({ rules }) {
+// Every rule that matched, in sections by verdict, under a line that counts
+// them.
+//
+// Flat, they read as a pile of undone work: a falafel matches nineteen rules
+// and not one of them is asking the cook to change anything, which the old
+// single list had no way of saying. The count line says it in the first
+// sentence, and the sections say which is which.
+function Enhancements({ rules, focusNutrient }) {
+  const groups = useMemo(() => groupRules(rules, focusNutrient), [rules, focusNutrient]);
+
   if (!rules.length) {
     return (
       <p style={{ margin: 0, fontSize: 13.5, color: C.subtext, lineHeight: 1.6 }}>
@@ -138,10 +152,42 @@ function Enhancements({ rules }) {
       </p>
     );
   }
+
+  const needing = rules.filter((rule) => rule.status === "not_satisfied").length;
+
   return (
-    <div style={{ display: "grid", gap: 8 }}>
-      {rules.map((rule) => (
-        <RuleRow key={rule.rule_id} rule={rule} />
+    <div style={{ display: "grid", gap: 16 }}>
+      <p style={{ margin: 0, fontSize: 12.5, color: C.subtext, lineHeight: 1.6 }}>
+        <strong style={{ color: needing ? C.gold : C.accentDark }}>
+          {needing === 0
+            ? "Nothing here is asking you to change the recipe."
+            : `${needing} ${needing === 1 ? "rule asks" : "rules ask"} you to change something.`}
+        </strong>{" "}
+        {rules.length} {rules.length === 1 ? "rule" : "rules"} matched in all ·{" "}
+        {groups.map(countLabel).join(" · ")}
+      </p>
+
+      {groups.map((group) => (
+        <div key={group.status} style={{ display: "grid", gap: 8 }}>
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              color: C.muted,
+              letterSpacing: 0.4,
+              textTransform: "uppercase",
+            }}
+          >
+            {group.title} · {group.rules.length}
+          </span>
+          {group.rules.map((rule) => (
+            <RuleRow
+              key={rule.rule_id}
+              rule={rule}
+              weight={ruleProminence(rule, focusNutrient)}
+            />
+          ))}
+        </div>
       ))}
     </div>
   );
@@ -154,6 +200,9 @@ export default function StepsPanel({
   // The rewritten steps in this recipe's own structure, or null where they
   // could not be laid over it. See adjustedSteps.js.
   aligned = null,
+  // The nutrient the headline is about, so a rule that moves it is drawn at
+  // full strength here too. Same function as the card at the top of the page.
+  focusNutrient = null,
 }) {
   // A cook can always read the recipe as published. Nothing is hidden by
   // showing the rewrite; it is just which one is in front by default.
@@ -181,7 +230,10 @@ export default function StepsPanel({
     return map;
   }, [recipe]);
 
-  const enhancements = (recipe.matched_rules || []).filter((rule) => rule.status !== "satisfied");
+  // Every match, not just the unsatisfied ones: a rule an approved rewrite has
+  // already satisfied is the best thing on this screen to be able to point at,
+  // and the sections keep it from reading as another job.
+  const matched = recipe.matched_rules || [];
 
   const shown = aligned && !asPublished ? aligned : recipe.steps;
   const changedCount = (aligned || []).filter((step) => step.changed).length;
@@ -209,6 +261,9 @@ export default function StepsPanel({
               }}
             >
               {tab}
+              {tab === "Variations & Enhancements" && matched.length ? (
+                <span style={{ color: C.muted, fontWeight: 600 }}> · {matched.length}</span>
+              ) : null}
             </button>
           );
         })}
@@ -263,13 +318,16 @@ export default function StepsPanel({
                   rules={(rulesByStep.get(step.step_number) || []).filter(
                     (rule) => !(step.rule_ids || []).includes(rule.rule_id)
                   )}
+                  focusNutrient={focusNutrient}
                 />
               ))}
             </ol>
           </>
         ) : null}
 
-        {activeTab === "Variations & Enhancements" ? <Enhancements rules={enhancements} /> : null}
+        {activeTab === "Variations & Enhancements" ? (
+          <Enhancements rules={matched} focusNutrient={focusNutrient} />
+        ) : null}
 
         {activeTab === "Notes" ? (
           <p style={{ margin: 0, fontSize: 13.5, color: C.subtext, lineHeight: 1.6 }}>

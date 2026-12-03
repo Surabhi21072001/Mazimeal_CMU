@@ -5,8 +5,14 @@ import { evidenceTitle, statusOf } from "./ruleStatus";
 // One rule, collapsed to the single thing the cook should notice. The name,
 // the mechanism and the source are a click away, because five rules with four
 // lines each is a wall nobody reads.
-export default function RuleRow({ rule, defaultOpen = false }) {
+//
+// `weight` comes from ruleProminence, never from a hand-made list. A secondary
+// rule keeps its full text and its status colour on the rule id and the chips -
+// nothing is hidden - but it loses the filled background, so a screen with one
+// thing to do and thirteen things worth knowing looks like that at a glance.
+export default function RuleRow({ rule, defaultOpen = false, weight = "primary" }) {
   const status = statusOf(rule);
+  const quiet = weight === "secondary";
 
   return (
     <details
@@ -14,8 +20,9 @@ export default function RuleRow({ rule, defaultOpen = false }) {
       open={defaultOpen}
       style={{
         borderRadius: 10,
-        background: status.bg,
-        padding: "9px 12px",
+        background: quiet ? "transparent" : status.bg,
+        borderLeft: quiet ? `2px solid ${status.bg}` : "none",
+        padding: quiet ? "5px 12px 5px 10px" : "9px 12px",
       }}
     >
       <summary
@@ -34,10 +41,25 @@ export default function RuleRow({ rule, defaultOpen = false }) {
         >
           ▶
         </span>
-        <span style={{ flex: 1, fontSize: 13, color: C.text, lineHeight: 1.5 }}>
+        <span
+          style={{
+            flex: 1,
+            fontSize: quiet ? 12.5 : 13,
+            color: quiet ? C.subtext : C.text,
+            lineHeight: 1.5,
+          }}
+        >
           {rule.engine_action}
         </span>
-        <span style={{ fontSize: 10.5, color: status.color, fontWeight: 700, whiteSpace: "nowrap" }}>
+        <span
+          style={{
+            fontSize: 10.5,
+            color: status.color,
+            fontWeight: 700,
+            whiteSpace: "nowrap",
+            opacity: quiet ? 0.75 : 1,
+          }}
+        >
           {rule.rule_id}
         </span>
       </summary>

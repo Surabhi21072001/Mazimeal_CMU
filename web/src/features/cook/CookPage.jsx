@@ -454,6 +454,7 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
             activeTab={activeTab}
             onTabChange={setActiveTab}
             aligned={alignedSteps}
+            focusNutrient={focus?.row?.nutrient}
           />
 
           {/* The rewrite sits under the panel that explains the recipe rather
