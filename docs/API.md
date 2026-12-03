@@ -63,7 +63,7 @@ nothing here has to change.
 
 | | Endpoint | Auth | Input | Returns |
 |---|---|---|---|---|
-| 🍽 | `GET /api/recipes/{recipe_id}` | open | — | The recipe: ingredients, `nutrition_per_serving`, steps, and `matched_rules` — each with `rule_id`, `status`, `applies_to`, evidence tier and source. Plus `source` (`supabase` or `fixtures`). 404 `recipe_not_found` |
+| 🍽 | `GET /api/recipes/{recipe_id}` | open | `?all` | The recipe: ingredients, `nutrition_per_serving`, steps, and `matched_rules` — each with `rule_id`, `rule_category`, `status`, `applies_to`, evidence tier and source. Plus `source` (`supabase` or `fixtures`). `matched_rules` is the cook-facing set; `?all=true` adds the hidden categories. 404 `recipe_not_found` |
 | 🍽 | `POST /api/recipes/{recipe_id}/suggestions` | open | `{member_id?, rule_ids?}`, `?refresh=true` to rewrite | `{suggestions[], summary, source, model, generated_in_ms, disclaimer}`. `source` is `reviewed`, `cache`, `local` or `template`. Reviewed text wins over anything a model would write now |
 | 🍽 | `GET /api/recipes/{recipe_id}/review` | open | — | `{recipe_id, version}` — the reviewed version a cook should see, or `version: null`. Open on purpose: a correction only its author can see is the thing this replaced |
 | 🍽 | `POST /api/recipes/{recipe_id}/evaluate` | signed-in | `EvaluateBody`: `member_id?`, `meal_context?`, `conditions?`, `medications?`, `supplements?`, `goals?`, `activity_level?`, `life_stage?`, `equipment?` | The rules that fire for this recipe *for this person and meal*. All fields optional; an empty body evaluates the recipe alone. `null` and `[]` differ on purpose: `null` is "did not say", `[]` is "there are none" |
@@ -187,6 +187,28 @@ which is **20 of the 54 active rules**. Every `inhibitor` rule (12) and every
 still the only thing that has judged them — the pipeline's evaluation scored
 exactly those 20. Four inhibitor rules are marked `do_not_automate`, which the
 engine turns into `needs_review`: a reviewer sees them and a cook never does.
+
+**Which of them a cook is shown.** Narrower again, and for a product reason
+rather than a technical one. The agreement with the client scores a recipe on
+its bioavailability and synergy rules — the two columns in the answer key the
+pipeline's evaluation is marked against — so `glycemic` rules do not reach the
+cook screen. They are a different job: portion and blood-sugar management
+belong to planning a day's meals, not to rewriting one recipe. They were also
+the loudest thing on the screen, and the least informative: across 24 live
+recipes GLY-002 alone was `not_satisfied` on 18, always asking for the same
+change. Inhibitor rules stay, because they are the one category the AI never
+loads and their job is to say what a rewrite costs.
+
+The filter is `app/cook_scope.py`, applied at the three endpoints that produce
+cook-facing text — the recipe, its suggestions, and the content-review record
+that has to be the same words. `MAZI_COOK_HIDDEN_CATEGORIES` changes the list
+without a deploy (default `glycemic`, empty shows everything), and
+`GET /api/recipes/{id}?all=true` serves every rule the engine decided, so what
+the scope hides can still be read. Measured: falafel 19 rules → 13, Japanese
+Mum's Chicken 8 → 3, and across 24 recipes the `not_satisfied` count falls from
+20 to 2 — which is the honest number, because on the categories the client
+cares about the engine can decide only BIO-002, BIO-003 and BIO-011 and returns
+`advisory` for the other 22 it meets.
 
 Reading the published steps instead made the engine judge a recipe nobody was
 cooking. On falafel it went on reporting BIO-002 as `not_satisfied` — "crush

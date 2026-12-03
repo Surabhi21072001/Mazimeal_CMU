@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from . import ask as ask_module
-from . import admin_people, auth, cache, config, content_review
+from . import admin_people, auth, cache, config, content_review, cook_scope
 from . import enhancement_runs, enhancements
 from . import nutrition_review
 from . import profile as profile_module
@@ -237,11 +237,20 @@ def seed_recipes():
 
 
 @app.get("/api/recipes/{recipe_id}")
-def recipe(recipe_id: str):
+def recipe(
+    recipe_id: str,
+    # Every rule the engine decided, including the categories a cook is not
+    # shown. Nothing reads it but a person checking what the scope hides - the
+    # verdicts are not sensitive, and this is what the endpoint returned for
+    # every caller until the scope was introduced.
+    all_categories: bool = Query(False, alias="all"),
+):
     data = repo.recipe(recipe_id)
     if not data:
         raise HTTPException(status_code=404, detail={"error": "recipe_not_found", "recipe_id": recipe_id})
-    return _with_source(data)
+    # The cook's screen, so the categories a cook is not shown come off here
+    # rather than in the repository. See cook_scope.
+    return _with_source(data if all_categories else cook_scope.for_cook(data))
 
 
 def _suggestions_payload(
@@ -317,8 +326,12 @@ def suggestions(recipe_id: str, request: SuggestionRequest, refresh: bool = Quer
     data = repo.recipe(recipe_id)
     if not data:
         raise HTTPException(status_code=404, detail={"error": "recipe_not_found", "recipe_id": recipe_id})
+    # Both the per-rule items and the summary are written from matched_rules,
+    # and the summary never looks at rule_ids - so a category a cook does not
+    # see has to be gone before the model reads the recipe, not filtered out of
+    # the request the browser sends.
     return _suggestions_payload(
-        recipe_id, data, request.member_id, request.rule_ids or None, refresh
+        recipe_id, cook_scope.for_cook(data), request.member_id, request.rule_ids or None, refresh
     )
 
 
@@ -532,11 +545,15 @@ def content_review_record(recipe_id: str, caller: auth.Caller = Depends(auth.adm
     data = repo.recipe(recipe_id)
     if not data:
         raise HTTPException(status_code=404, detail={"error": "recipe_not_found", "recipe_id": recipe_id})
-    payload = _suggestions_payload(recipe_id, data, "maya", None, False)
+    # A reviewer approves the words a cook will read, so this is built from the
+    # same cook-facing payload the suggestions endpoint serves - including its
+    # fingerprint, which records the rules the text was actually written from.
+    for_cook = cook_scope.for_cook(data)
+    payload = _suggestions_payload(recipe_id, for_cook, "maya", None, False)
     return {
-        "record": content_review.seed(data, payload),
+        "record": content_review.seed(for_cook, payload),
         "payload": payload,
-        "fingerprint": content_review.fingerprint(data, payload),
+        "fingerprint": content_review.fingerprint(for_cook, payload),
         "reviewer": caller.email,
     }
 

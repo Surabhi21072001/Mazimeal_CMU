@@ -602,6 +602,9 @@ class SupabaseRepo:
                     "rule_id": candidate.rule_id,
                     "name": candidate.rule_name,
                     "status": status,
+                    # Which of the four categories this is. Read by cook_scope
+                    # to decide whether a cook sees it at all.
+                    "rule_category": info.get("rule_category"),
                     "automation_status": info.get("automation_status"),
                     "evidence_tier": info.get("evidence_tier"),
                     "target_code": info.get("target_code"),
@@ -631,7 +634,7 @@ class SupabaseRepo:
         if not rule_ids:
             return {}
         cur = conn.execute(
-            """SELECT rule_id, automation_status, evidence_tier, target_code,
+            """SELECT rule_id, rule_category, automation_status, evidence_tier, target_code,
                       target_nutrient_or_outcome, action, recipe_engine_instruction,
                       mechanism, source_url
                  FROM business_rules WHERE rule_id = ANY(%s)""",
