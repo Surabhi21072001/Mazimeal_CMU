@@ -266,6 +266,11 @@ function ChangeLog({ changes, evidenceSources, selected, onToggle }) {
 // never had. Visible and tickable, so keeping one is a decision somebody made.
 function Extras({ unattached, kept, onToggle }) {
   if (!unattached.length) return null;
+  // Said only where an ingredient is on offer. A kept step is read by the
+  // engine - it evaluates the approved rewrite's instructions - so the warning
+  // would be false there. See docs/DATA.md, "An approved rewrite's new
+  // ingredients do not trigger rules".
+  const anyIngredient = unattached.some((item) => item.field === "ingredients");
   return (
     <Card style={{ display: "grid", gap: 10 }}>
       <SectionTitle right={<Chip color={C.gold} bg={C.goldLight}>{unattached.length}</Chip>}>
@@ -275,6 +280,16 @@ function Extras({ unattached, kept, onToggle }) {
         The model added these and cited no rule for them. That is often right - a step may use
         something the ingredient list forgot - so they are yours to keep or drop.
       </p>
+      {anyIngredient ? (
+        <p style={{ margin: 0, fontSize: 12, color: C.subtext, lineHeight: 1.65 }}>
+          <strong style={{ color: C.navy }}>An ingredient you keep here does not reach the rules
+          engine.</strong>{" "}
+          A rule becomes a candidate from the codes tagged on the recipe{"’"}s own ingredient rows,
+          and a line kept here is not one of them - so it cannot bring a rule into play, and an
+          inhibitor arriving with it would not be caught. A step is different: the engine does read
+          the rewrite{"’"}s steps.
+        </p>
+      ) : null}
       {unattached.map((item, index) => (
         <label
           key={index}
