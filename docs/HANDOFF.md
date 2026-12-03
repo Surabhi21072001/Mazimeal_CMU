@@ -296,10 +296,11 @@ apply in order to a fresh database.
    snapshot, and make the planner's failure visible instead of silent.
 5. **Run `schema/migrations/013_recipe_equipment.sql`**, then re-check that the
    equipment rules fire.
-6. Read [docs/DATA.md](DATA.md)'s "Where the work is" section. Twelve rules can
-   never fire as the data stands, and only a fraction of the 559 ingredients
-   are tagged at all. That is where the product's quality actually lives, and
-   it is data work rather than code work.
+6. Read [docs/DATA.md](DATA.md)'s "Where the work is" section. 232 of the 559
+   ingredients are tagged, 41 of the 400 recipes have no tagged ingredient at
+   all, and three rules still have a trigger code nothing can establish. That
+   is where the product's quality actually lives, and it is data work rather
+   than code work.
 
 ### Watching one rule change reach a recipe
 

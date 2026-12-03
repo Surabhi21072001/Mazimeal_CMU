@@ -197,75 +197,78 @@ loading more than a few hundred rows.
 
 ## Where the work is, highest value first
 
-### 1. Twelve rules can never fire
+### 1. Only 232 of 559 ingredients are tagged
 
-A rule matches a recipe when some ingredient in it carries the rule's
-`trigger_code`. These twelve have a trigger code that **no ingredient in the
-database carries**, so they are dead weight — the rule exists, is written up,
-cites evidence, and can never appear on a screen:
-
-| Rule | Needs the code | |
-|---|---|---|
-| BIO-008 | `ING_LEGUME` | Soak and cook legumes |
-| BIO-012 | `ING_LEGUME` | Pressure-cook or boil legumes fully |
-| BIO-009 | `ING_GRAIN_LEGUME` | Germinate grains or legumes |
-| BIO-010 | `ING_GRAIN_LEGUME` | Ferment grain or legume matrix |
-| GLY-008 | `ING_GRAIN_LEGUME` | Keep grains and legumes structurally intact |
-| SYN-007 | `ING_LEGUME_GRAIN` | Complete limiting amino acids across the day |
-| SYN-009 | `ING_ALLIUM_GRAIN_LEGUME` | Allium with iron/zinc-rich grains or legumes |
-| BIO-014 | `ING_SEED` | Grind seeds before use |
-| BIO-015 | `ING_VITC_FOLATE_VEG` | Avoid prolonged boiling of water-soluble vitamins |
-| GLY-006 | `ING_COOKED_STARCH` | Cool cooked starch to form resistant starch |
-| GLY-013 | `ING_RIPE_FRUIT` | Choose less-ripe fruit when acceptable |
-| INH-005 | `ING_RAW_EGG_WHITE` | Raw egg white with biotin |
-
-The ingredients are already in the database, just untagged. Rough counts by
-name matching:
-
-- legumes (bean, chickpea, garbanzo, lentil, pea, soy, tofu): **26 ingredients
-  across 64 recipes**
-- grains (rice, oat, quinoa, barley, wheat, bulgur, millet): **22 ingredients
-  across 34 recipes**
-- seeds (seed, sesame, flax, chia, sunflower): **14 ingredients across 17
-  recipes**
-
-Tagging legumes alone would bring four rules to life across 64 recipes. That is
-the single biggest improvement available to the product right now, and it is
-data entry, not engineering.
-
-### 2. Only 73 of 559 ingredients are tagged at all
-
-75 tag rows, 73 distinct ingredients, 11 codes in use:
+505 tag rows, 232 distinct ingredients, 28 codes in use:
 
 ```
-ING_TOMATO 17   ING_CRUCIFER 11   ING_PASTA 11   ING_LEAFY_GREEN 8
-ING_CORN 6      ING_GARLIC 6      ING_YOGURT 5   ING_MUSHROOM 4
-ING_EGG 3       ING_CARROT 2      ING_TURMERIC 2
+NUT_VITC 80          ING_GRAIN_LEGUME 66  ING_GRAIN 51
+NUT_VITK 40          ING_VITC_FOLATE_VEG 31  CMP_PHYTATE 29
+NUT_NONHEME_IRON 27  NUT_CALCIUM 24       ING_ALLIUM 20
+NUT_CAROTENOIDS 18   NUT_PROVITAMIN_A 18  ING_TOMATO 17
+ING_LEGUME 15        ING_CRUCIFER 11      ING_PASTA 10
+ING_LEAFY_GREEN 8    ING_CORN 6           ING_GARLIC 6
+ING_SEED 5           ING_YOGURT 5         ING_MUSHROOM 4
+CMP_OXALATE 3        ING_EGG 3            ING_CARROT 2
+ING_TURMERIC 2       NUT_VITD 2           BEV_SSB 1
+BEV_TEA_COFFEE 1
 ```
 
-130 of the 400 recipes contain no tagged ingredient whatsoever, so they show no
-rules at all. The untagged ingredients appearing in the most recipes:
+**41 of the 400 recipes** contain no tagged ingredient whatsoever, so they show
+no rules at all. That was 130 when this section was first written; the tagging
+work since is what moved it. The untagged ingredients appearing in the most
+recipes:
 
 | Ingredient | Recipes | Rule-relevant? |
 |---|---|---|
 | salt | 201 | no |
 | butter | 110 | yes — fat, for fat-soluble vitamin absorption |
 | sugar | 82 | no |
-| onion | 69 | yes — allium |
 | olive oil | 66 | yes — fat |
-| flour | 63 | no |
-| milk | 61 | yes — calcium, which inhibits iron |
 | baking powder | 59 | no |
 | water | 58 | no |
 | pepper | 55 | yes if it means black pepper — piperine |
 | garlic powder | 45 | yes — allium |
-| parmesan cheese | 37 | yes — calcium |
+| baking soda | 42 | no |
+| brown sugar | 33 | no |
 | black pepper | 31 | yes — piperine, pairs with turmeric |
-| sour cream | 28 | yes — calcium |
-| cheddar cheese | 26 | yes — calcium |
+| cinnamon | 29 | no |
 
 The "no" rows are worth noting as deliberately skipped, so nobody re-reviews
 them later.
+
+### 2. Three rules can never fire
+
+A rule matches a recipe when some ingredient in it carries the rule's
+`trigger_code`, either tagged directly or as a **composite** — a code with no
+tags of its own that `rule_code_components` satisfies from its parts, so
+`ING_ALLIUM_GRAIN_LEGUME` is established by an allium plus a grain-legume
+rather than by any single ingredient.
+
+These three have a trigger code that no ingredient carries and no composite
+defines, so they are dead weight — written up, citing evidence, and unable to
+appear on any screen:
+
+| Rule | Needs the code | |
+|---|---|---|
+| GLY-006 | `ING_COOKED_STARCH` | Cool cooked starch to form resistant starch |
+| GLY-013 | `ING_RIPE_FRUIT` | Choose less-ripe fruit when acceptable |
+| INH-005 | `ING_RAW_EGG_WHITE` | Raw egg white with biotin |
+
+This section listed **twelve** rules when it was written. Nine have come to
+life since, and the three above are what is left:
+
+| Rule | Code | Now |
+|---|---|---|
+| BIO-009, BIO-010, GLY-008 | `ING_GRAIN_LEGUME` | tagged on 66 ingredients |
+| BIO-015 | `ING_VITC_FOLATE_VEG` | tagged on 31 |
+| BIO-008, BIO-012 | `ING_LEGUME` | tagged on 15 |
+| BIO-014 | `ING_SEED` | tagged on 5 |
+| SYN-009 | `ING_ALLIUM_GRAIN_LEGUME` | composite of `ING_ALLIUM` + `ING_GRAIN_LEGUME`, both tagged — it fires on falafel today |
+| SYN-007 | `ING_LEGUME_GRAIN` | composite of `ING_GRAIN` + `ING_LEGUME`, both tagged |
+
+The two composites are why a code with zero tag rows is not proof a rule is
+dead. Check `rule_code_components` before concluding one is.
 
 ### 3. The code vocabulary is unconfirmed
 
@@ -447,6 +450,104 @@ curl -s https://mazimeal-api.onrender.com/api/recipes/falafel-001 \
 A tag makes a rule a *candidate*. The engine then decides whether the recipe
 already satisfies it, so a new tag can legitimately show up as `satisfied`
 rather than as advice. That is working correctly, not a missing suggestion.
+
+---
+
+## An approved rewrite's new ingredients do not trigger rules
+
+This is a decision, not an oversight. It is written down because the behaviour
+is invisible and somebody will eventually read it as a bug.
+
+A rewrite the pipeline produces can add an ingredient line, and a reviewer can
+keep it: falafel's approved rewrite carries a bare `breadcrumbs` line, which
+the review screen offered as an unattached addition because no change in its
+log cites a rule for it. Keeping it was right — the source recipe's step 3
+already says "Add the chickpeas, breadcrumbs, cumin", so our importer simply
+never extracted it as an ingredient.
+
+That line lives in `recipe_enhancements.applied_content`, not in
+`recipe_ingredients`. A rule becomes a candidate because of the codes tagged on
+a `recipe_ingredients` row (see `detect_rules_from_facts`, which reads
+`facts.ingredients[].rule_codes`), so a kept addition carries no codes and
+**cannot bring a rule into play**. An inhibitor arriving with a new ingredient
+would not be detected. The engine does read the rewrite's *steps*, so anything
+about method is judged correctly; this gap is only about ingredients.
+
+What it costs today, measured on the one case that exists:
+
+```
+falafel's ingredient codes now:  CMP_PHYTATE, ING_ALLIUM, ING_GARLIC,
+  ING_GRAIN_LEGUME, ING_LEAFY_GREEN, ING_LEGUME, ING_TOMATO, ING_YOGURT,
+  NUT_VITC, NUT_VITK
+
+panko breadcrumbs carries:       ING_GRAIN, ING_GRAIN_LEGUME
+it would add:                    ING_GRAIN
+rules triggering on ING_GRAIN:   none
+```
+
+BIO-009, BIO-010 and GLY-008 are the rules that use breadcrumbs' codes, and all
+three trigger on `ING_GRAIN_LEGUME`, which falafel already has from its
+chickpeas. So keeping the line changes no verdict at all. The gap is real and
+currently worth nothing.
+
+### If it is ever closed, close it by layering
+
+Writing a `recipe_ingredients` row is an INSERT, so no source data is lost
+either way. What would be lost is the ability to tell where the row came from —
+`recipe_ingredients` is the only one of six comparable tables with no source
+column:
+
+```
+ingredients.data_source          ingredient_nutrition.source_id
+recipes.data_source              ingredient_measures.source_id
+recipe_nutrition.source          recipe_ingredients   <- nothing
+```
+
+(`recipe_ingredients.grams_source` says how the *weight* was arrived at, not
+where the line came from.)
+
+With two columns it is genuinely layered rather than contaminating:
+
+- `source_id` referencing `data_sources`, plus a row there — `mazi_rewrite`,
+  precedence 60, between `foodcom` 50 and `mazi_estimate` 90. The ingredients
+  panel can then say the line came from an approved rewrite, in the same idiom
+  it already uses for weights.
+- `from_enhancement_id` referencing `recipe_enhancements`, so withdrawing a
+  rewrite deletes exactly the rows it added and nothing else. Without it,
+  withdrawal — which costs nothing today — becomes irreversible.
+
+Store it as `quantity = 1, unit = 'portion', quantity_g = NULL,
+grams_source = 'none'`. `quantity` is `NOT NULL` with `CHECK (quantity > 0)`,
+so "no number" cannot be a NULL; `unit = 'portion'` is the existing encoding
+for a line that came with no amount (136 rows use it), and a NULL `quantity_g`
+keeps the line out of the nutrition totals, which the panel already explains:
+"No weight could be worked out for this line, so it adds nothing to the figures
+below."
+
+The payoff is that no engine code changes. `_load_ingredients` already does
+
+```sql
+LEFT JOIN ingredient_rule_tags t ON t.ingredient_id = ri.ingredient_id
+```
+
+so the codes arrive by construction rather than by a read-time patch.
+
+**The prerequisite is a reviewer, and the schema enforces it.**
+`recipe_ingredients.ingredient_id` is `NOT NULL` with a foreign key, so the
+line has to be resolved to a row in `ingredients` before it can be stored, and
+name matching cannot be trusted to do that:
+
+```
+breadcrumbs    -> 1 candidate:  panko breadcrumbs
+olive oil      -> 3 candidates: extra virgin olive oil, light olive oil, olive oil
+lemon juice    -> 4 candidates: lemon juice concentrate, fresh lemon juice, ...
+yogurt         -> 5 candidates
+salt           -> 9 candidates, including "unsalted butter"
+```
+
+A wrong tag is worse than no tag: it fires a rule on a false premise. So the
+reviewer picks the ingredient, with the best name match as the default, and
+`ingredient_name_aliases` is the column to search alongside `ingredient_name`.
 
 ---
 

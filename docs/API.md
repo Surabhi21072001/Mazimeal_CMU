@@ -200,8 +200,11 @@ on falafel exactly one status moves and no rule appears or disappears.
 rule codes tagged on each `recipe_ingredients` row. A rewrite's own ingredient
 lines are not tagged, so a rule that only a *new* ingredient would trigger
 cannot be detected here — an inhibitor arriving with an added ingredient would
-be missed. That gap is the reviewer's, which is why the review screen offers
-each unattached addition as its own item to accept or refuse.
+be missed. That is a recorded decision rather than an oversight, with what it
+costs measured and the layered fix designed, under "An approved rewrite's new
+ingredients do not trigger rules" in [DATA.md](DATA.md). The reviewer is what
+stands in for it, which is why the review screen offers each unattached
+addition as its own item to accept or refuse.
 
 The important field is `applies_to`. A rule list alone is not enough: without
 it the cook screen cannot highlight the ingredient inside a step, cannot put
