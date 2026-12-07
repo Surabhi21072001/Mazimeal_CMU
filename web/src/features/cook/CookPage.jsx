@@ -42,7 +42,13 @@ const RESPONSIVE = NAV_RESPONSIVE + `
 // hero said the same thing twice: what changed belongs to the rewrite's own
 // card at the foot of the page, and all the hero has to do is say which recipe
 // the rules above were judged against, and offer the way down to it.
-function CheckedAgainstRewrite({ onShow }) {
+//
+// The sentence is only told where it says something a reader cannot see. With
+// the rewrite laid over the steps, the rules and the steps are the same text
+// and naming the difference invents one; where alignSteps gave up and the
+// published steps are what is on screen, it is the only thing saying the
+// verdicts above belong to a different version of the recipe.
+function CheckedAgainstRewrite({ onShow, stepsShown }) {
   return (
     <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
       <button
@@ -62,14 +68,16 @@ function CheckedAgainstRewrite({ onShow }) {
       >
         See what changed
       </button>
-      <span style={{ flex: 1, minWidth: 150, fontSize: 11, color: C.subtext, lineHeight: 1.5 }}>
-        Judged against the approved rewrite of this recipe, not the published steps.
-      </span>
+      {stepsShown ? null : (
+        <span style={{ flex: 1, minWidth: 150, fontSize: 11, color: C.subtext, lineHeight: 1.5 }}>
+          These rules read the approved rewrite, not the steps below.
+        </span>
+      )}
     </div>
   );
 }
 
-function HeadlineRuleCard({ rule, rewritten, onShowChanges }) {
+function HeadlineRuleCard({ rule, rewritten, stepsShown, onShowChanges }) {
   if (!rule) return null;
   const status = statusOf(rule);
   return (
@@ -86,12 +94,12 @@ function HeadlineRuleCard({ rule, rewritten, onShowChanges }) {
         <span style={{ fontSize: 11.5, fontWeight: 700, color: status.color }}>{status.label}</span>
         <SourceLink href={rule.source_url} />
       </div>
-      {rewritten ? <CheckedAgainstRewrite onShow={onShowChanges} /> : null}
+      {rewritten ? <CheckedAgainstRewrite onShow={onShowChanges} stepsShown={stepsShown} /> : null}
     </Card>
   );
 }
 
-function SummaryCard({ summary, reviewed, rewritten, onShowChanges }) {
+function SummaryCard({ summary, reviewed, rewritten, stepsShown, onShowChanges }) {
   // Long by design now: covering every rule is worth more than fitting in a
   // fixed box, so the box gives way instead of the content.
   const [open, setOpen] = useState(false);
@@ -147,7 +155,7 @@ function SummaryCard({ summary, reviewed, rewritten, onShowChanges }) {
             ? "Written from every rule that applies to this recipe."
             : "Taken straight from the rules that apply to this recipe."}
       </span>
-      {rewritten ? <CheckedAgainstRewrite onShow={onShowChanges} /> : null}
+      {rewritten ? <CheckedAgainstRewrite onShow={onShowChanges} stepsShown={stepsShown} /> : null}
     </Card>
   );
 }
@@ -424,12 +432,14 @@ export default function CookPage({ recipeId, focusNutrient, onNavigate }) {
                 summary={suggestions.summary}
                 reviewed={suggestions.source === "reviewed"}
                 rewritten={rewritten}
+                stepsShown={Boolean(alignedSteps)}
                 onShowChanges={revealAdjusted}
               />
             ) : (
               <HeadlineRuleCard
                 rule={headlineRule}
                 rewritten={rewritten}
+                stepsShown={Boolean(alignedSteps)}
                 onShowChanges={revealAdjusted}
               />
             )}
