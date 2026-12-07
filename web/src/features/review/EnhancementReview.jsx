@@ -308,6 +308,73 @@ function Extras({ unattached, kept, onToggle }) {
   );
 }
 
+// The rules the selectors decided needed no change at all.
+//
+// This is the quiet half of a run and the easier half to get wrong. A rule the
+// AI accepts becomes a change, which lands in the diff and the change log and
+// gets a tick box. A rule it calls already done, or not relevant, produces
+// nothing: no change, no entry, and until this card existed, nothing on the
+// screen either. A wrong one is invisible rather than refused.
+//
+// The pipeline checks that an "already done" quote really appears in the
+// recipe. It does not check that the quote SUPPORTS the claim, and that is the
+// failure this card is for - one documented run called BIO-015, which asks for
+// brief low-water cooking, already done, and quoted a step that deep-fries.
+//
+// "Not relevant" is folded away. Most of it is "the recipe contains no
+// carrots", true and worth nothing, and a dozen such lines is a wall nobody
+// reads - which would bury the quotes above them.
+function NotChanged({ stageReports }) {
+  const stages = (stageReports || []).filter(
+    (stage) => stage.stage_name === "bioavailability" || stage.stage_name === "synergy"
+  );
+  const quotes = stages.flatMap((stage) =>
+    Object.entries(stage.already_applied_quotes || {}).map(([ruleId, quote]) => ({ ruleId, quote }))
+  );
+  const skipped = stages.flatMap((stage) =>
+    Object.entries(stage.skipped_reasons || {}).map(([ruleId, reason]) => ({ ruleId, reason }))
+  );
+  if (!quotes.length && !skipped.length) return null;
+
+  return (
+    <Card style={{ display: "grid", gap: 10 }}>
+      <SectionTitle>Rules the AI changed nothing for</SectionTitle>
+      {quotes.length ? (
+        <div style={{ display: "grid", gap: 8 }}>
+          <span style={{ fontSize: 11.5, color: C.subtext, lineHeight: 1.6 }}>
+            Claimed <strong>already done in this recipe</strong>, with the line the AI copied as its
+            evidence. The line is real &mdash; nothing checked that it carries out the rule.
+          </span>
+          {quotes.map(({ ruleId, quote }) => (
+            <div
+              key={ruleId}
+              style={{ borderLeft: `2px solid ${C.gold}`, paddingLeft: 9, display: "grid", gap: 2 }}
+            >
+              <span style={{ fontSize: 10.5, color: C.gold, fontWeight: 700 }}>{ruleId}</span>
+              <span style={{ fontSize: 12, color: C.navy, lineHeight: 1.55 }}>&ldquo;{quote}&rdquo;</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {skipped.length ? (
+        <details className="rule-row" style={{ padding: 0 }}>
+          <summary style={{ cursor: "pointer", fontSize: 11.5, color: C.subtext }}>
+            {skipped.length} judged not relevant to this recipe
+          </summary>
+          <ul style={{ margin: "7px 0 0", paddingLeft: 18, display: "grid", gap: 3 }}>
+            {skipped.map(({ ruleId, reason }) => (
+              <li key={ruleId} style={{ fontSize: 12, color: C.subtext, lineHeight: 1.55 }}>
+                <span style={{ fontWeight: 700, color: C.navy }}>{ruleId}</span> &middot; {reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </Card>
+  );
+}
+
+
 // What the server was able to prove about the file, said plainly. The one that
 // matters most is the one it could NOT prove.
 function Checks({ checks }) {
@@ -1113,6 +1180,7 @@ function Detail({ record, onDecided }) {
           </ul>
         </Card>
       ) : null}
+      <NotChanged stageReports={record.stage_reports} />
       <Checks checks={record.checks} />
       <Decide record={record} selected={selected} extras={extras} onDecided={onDecided} />
     </>
