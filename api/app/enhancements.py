@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 
 from fastapi import HTTPException
 
@@ -183,6 +184,38 @@ def read_shape(payload: dict) -> tuple[dict, list[str], list[str], str]:
 # Verification against our own database
 # ---------------------------------------------------------------------------
 
+# A quantity or a timing, as the recipe writes it: "4", "1/2", "0.25". A range
+# ("30-45 seconds") reads as two numbers, which is what we want - losing either
+# end of it is a changed timing.
+_NUMBER = re.compile(r"\d+(?:[./]\d+)?")
+
+
+def _numbers_lost(before: str, after: str) -> list[str]:
+    """Amounts and timings in the original line that the rewrite does not carry.
+
+    The pipeline forbids the Chef from changing an amount or a timing - its own
+    ideas belong in adaptation_notes, which are never applied - but nothing in
+    the pipeline enforces that, and a dropped number is invisible in a diff of
+    two long steps.
+
+    Counted as a multiset, so a line that said "4 minutes on each side" and now
+    says it once is seen. normalize() strips the leading step marker first,
+    because a step number is not an amount. A number the rewrite ADDS is not a
+    loss: BIO-002 puts "about 10 minutes" into a step that had no timing, and
+    that is the rule doing its job.
+    """
+    if not before.strip() or not after.strip():
+        return []  # an Add has no before and a Remove has no after; neither changed an amount
+    kept = Counter(_NUMBER.findall(normalize(after)))
+    lost: list[str] = []
+    for number in _NUMBER.findall(normalize(before)):
+        if kept[number]:
+            kept[number] -= 1
+        else:
+            lost.append(number)
+    return lost
+
+
 def verify(original_ingredients, original_steps, ingredients, steps, change_log, known_rule_ids):
     """What we were able to prove about this file. Returns (checks, problems)."""
     problems: list[str] = []
@@ -232,6 +265,21 @@ def verify(original_ingredients, original_steps, ingredients, steps, change_log,
             "The rewritten recipe is identical to the original, so there is nothing to review."
         )
 
+    # Reported, never refused. A rewrite that moved a timing is still worth a
+    # reviewer's eyes, and refusing the file would throw away its other changes
+    # with it. The screen names the number, so the reviewer compares two lines
+    # rather than re-reading the whole recipe.
+    numbers_changed = []
+    for change in change_log:
+        lost_numbers = _numbers_lost(change.get("text_before", ""), change.get("text_after", ""))
+        if lost_numbers:
+            numbers_changed.append({
+                "rule_ids": change["rule_ids"],
+                "text_before": change["text_before"],
+                "text_after": change["text_after"],
+                "numbers_lost": lost_numbers,
+            })
+
     checks = {
         "original_lines": len(original_lines),
         "lines_kept": len(original_lines & uploaded_lines),
@@ -241,6 +289,7 @@ def verify(original_ingredients, original_steps, ingredients, steps, change_log,
         "changes": len(change_log),
         "rules_cited": cited,
         "rules_unknown": unknown,
+        "numbers_changed": numbers_changed,
         # Said plainly because it is the one thing a reviewer must not assume:
         # the figures shown beside a rewrite are the original recipe's.
         "nutrition_recomputed": False,

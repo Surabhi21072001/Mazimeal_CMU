@@ -311,11 +311,16 @@ function Extras({ unattached, kept, onToggle }) {
 // What the server was able to prove about the file, said plainly. The one that
 // matters most is the one it could NOT prove.
 function Checks({ checks }) {
+  // Records uploaded before this check existed have no key, and an absent
+  // check must not read as a clean one, so the row is left out rather than
+  // shown as zero.
+  const moved = checks.numbers_changed;
   const rows = [
     ["Lines of the original kept", `${checks.lines_kept} of ${checks.original_lines}`],
     ["Lines replaced by a recorded change", checks.lines_replaced],
     ["Lines added", checks.lines_added],
     ["Lines lost without explanation", checks.lines_unexplained],
+    ...(moved ? [["Changes that moved an amount or a timing", moved.length]] : []),
   ];
   return (
     <Card style={{ display: "grid", gap: 10 }}>
@@ -328,6 +333,28 @@ function Checks({ checks }) {
           </div>
         ))}
       </dl>
+      {moved?.length ? (
+        <div style={{ display: "grid", gap: 7 }}>
+          <span style={{ fontSize: 11.5, color: C.subtext, lineHeight: 1.6 }}>
+            The rewrite is not allowed to change an amount or a timing &mdash; its own ideas belong in
+            the adaptation notes, which are never applied. These lines changed one anyway.
+          </span>
+          {moved.map((change, index) => (
+            <div
+              key={index}
+              style={{ borderLeft: `2px solid ${C.gold}`, paddingLeft: 9, display: "grid", gap: 3 }}
+            >
+              <span style={{ fontSize: 10.5, color: C.gold, fontWeight: 700 }}>
+                {change.rule_ids.join(", ")} &middot; dropped {change.numbers_lost.join(", ")}
+              </span>
+              <span style={{ fontSize: 12, color: C.subtext, textDecoration: "line-through" }}>
+                {change.text_before}
+              </span>
+              <span style={{ fontSize: 12, color: C.navy, lineHeight: 1.55 }}>{change.text_after}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <p
         style={{
           margin: 0,

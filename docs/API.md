@@ -128,6 +128,16 @@ Nutrition is deliberately **not** verified and the stored `checks` say so. An
 added ingredient changes the figures and nothing recomputes `recipe_nutrition`,
 so the numbers beside a rewrite are the original recipe's.
 
+`checks.numbers_changed` names every change that dropped a quantity or a
+timing. The pipeline forbids the Chef from touching either — its own ideas go
+in `adaptation_notes`, which are never applied — but nothing in the pipeline
+enforces that, and a lost number is invisible in a diff of two long steps. It
+is **reported, not refused**: the rest of the rewrite is still worth reviewing,
+and a refusal would throw it away. Each entry carries the cited rules, both
+lines, and the numbers the rewrite does not carry. Records uploaded before this
+check existed have no key at all, which the screen shows as a missing row
+rather than a clean one.
+
 ### Nutrition review — whether the numbers can be right
 
 | Endpoint | Auth | Input | Returns |

@@ -463,6 +463,82 @@ class Verification(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class AmountsAndTimings(unittest.TestCase):
+    """The pipeline forbids the Chef from changing an amount or a timing, and
+    nothing in the pipeline enforces it. The upload reports it instead of
+    refusing it: the rest of the rewrite is still worth a reviewer's eyes.
+
+    The real case is from the pipeline's own documented Gallo Pinto run, where
+    the Chef turned "saute for about 5 minutes" into "about 2 minutes".
+    """
+
+    def swap(self, before, after):
+        steps = [after if line == before else line for line in ORIGINAL_STEPS]
+        if before not in ORIGINAL_STEPS:
+            steps = ORIGINAL_STEPS + [after]
+        return check(a_file(
+            ingredients=ORIGINAL_INGREDIENTS,
+            steps=steps,
+            change_log=[{"rule_ids": ["BIO-002"], "text_before": before, "text_after": after}],
+        ))
+
+    def test_a_dropped_timing_is_reported(self):
+        checks, problems = self.swap(
+            "Fry in batches for 2-3 minutes.",
+            "Crush the garlic, rest it 10 minutes, then fry in batches for 2 minutes.",
+        )
+        self.assertEqual(problems, [])  # reported, not refused
+        self.assertEqual(len(checks["numbers_changed"]), 1)
+        self.assertEqual(checks["numbers_changed"][0]["numbers_lost"], ["3"])
+        self.assertEqual(checks["numbers_changed"][0]["rule_ids"], ["BIO-002"])
+
+    def test_a_timing_the_rule_adds_is_not_a_loss(self):
+        """BIO-002 puts "about 10 minutes" into a step that had no timing. That
+        is the rule doing its job, not the Chef inventing one."""
+        checks, problems = self.swap(
+            "Peel and roughly chop the garlic.",
+            "Crush the garlic and let it rest for about 10 minutes.",
+        )
+        self.assertEqual(problems, [])
+        self.assertEqual(checks["numbers_changed"], [])
+
+    def test_a_kept_timing_is_not_reported(self):
+        checks, _problems = self.swap(
+            "Fry in batches for 2-3 minutes.",
+            "Fry in batches for 2-3 minutes in a modest amount of olive oil.",
+        )
+        self.assertEqual(checks["numbers_changed"], [])
+
+    def test_a_renumbered_step_is_not_a_changed_amount(self):
+        """normalize() strips the leading marker, because a step number is not
+        an amount and a rewrite that inserts a step renumbers everything after."""
+        checks, _problems = self.swap("2. Fry in batches for 2-3 minutes.",
+                                      "4. Fry in batches for 2-3 minutes.")
+        self.assertEqual(checks["numbers_changed"], [])
+
+    def test_an_added_line_carries_no_amount_to_lose(self):
+        checks, problems = check(a_file())
+        self.assertEqual(problems, [])
+        self.assertEqual(checks["numbers_changed"], [])
+
+    def test_the_same_number_twice_is_counted_twice(self):
+        """A line that said it twice and now says it once has lost one."""
+        checks, _problems = self.swap(
+            "Fry in batches for 2-3 minutes.",
+            "Fry for 2 minutes, turn, and fry for 2 more.",
+        )
+        self.assertEqual(checks["numbers_changed"][0]["numbers_lost"], ["3"])
+
+    def test_both_lines_are_recorded_so_a_reviewer_compares_them(self):
+        checks, _problems = self.swap(
+            "Fry in batches for 2-3 minutes.",
+            "Fry in batches for 2 minutes.",
+        )
+        change = checks["numbers_changed"][0]
+        self.assertEqual(change["text_before"], "Fry in batches for 2-3 minutes.")
+        self.assertEqual(change["text_after"], "Fry in batches for 2 minutes.")
+
+
 # ------------------------------------------------------------ running it here
 #
 # The model calls themselves are not exercised: they cost about 25k tokens of a
