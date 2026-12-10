@@ -234,8 +234,11 @@ area, not for the API or the screens:
 
 ## Conventions
 
-- `main` is what gets demoed and deployed. `dev` is day-to-day work. Pull
-  before you push, and use a PR for schema files so CI checks them first.
+- **`main` is the branch.** It is what gets deployed, what these documents
+  describe, and the only one a new owner needs; the canonical repository has no
+  `dev`. Branch off `main`, and use a PR for schema files so CI checks them
+  first. [docs/BRANCHING.md](docs/BRANCHING.md) says what the four workstreams
+  ran under, and where the one surviving `dev` branch is.
 - One owner per schema file. Ask before editing someone else's.
 - Migrations are numbered and contiguous; `tests/test_tag_data.py` fails if two
   branches claim the same number, which has already happened once.

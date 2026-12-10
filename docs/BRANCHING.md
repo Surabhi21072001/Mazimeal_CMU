@@ -1,6 +1,29 @@
 # Branching
 
-## Branches
+## At handoff: read `main`, and only `main`
+
+On the canonical repository (`Surabhi21072001/Mazimeal_CMU`) **`main` is the
+whole story.** It is what Vercel and Render build from, it is what the
+documents describe, and it is where the product lives. There is **no `dev`
+branch there at all.** The five others are each workstream's own:
+`evaluation`, `front-backend` and `feature/ai-pipeline-remote-rules` hold
+nothing `main` does not, while `AI-optimizer` and `database-engineering` each
+still hold work that never crossed — the stranded-work tables in
+[HANDOFF.md](HANDOFF.md) say exactly what, because "read `main`" must not be
+read as "nothing else was written".
+
+`dev` lives on the **old** `mazimeal/platform` repository. `main` carries 94
+commits it does not have; it carries 3 that `main` does not, two of them real
+work — see the stranded-work table in [HANDOFF.md](HANDOFF.md). Nothing
+deploys from that repository.
+
+So: a new owner reads `main`, branches off `main`, and merges back into `main`.
+The rest of this file is the workflow the four workstreams ran under while the
+team was four people and the work was on the other repository. It is kept
+because the per-file ownership rules below still explain why the code looks the
+way it does, not because anyone should still be pushing to `dev`.
+
+## The team's workflow, as it was
 
 - `main` is what we demo. Only updated by merging `dev` at the end of the week.
 - `dev` is where day to day work goes.

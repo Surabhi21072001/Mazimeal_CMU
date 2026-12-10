@@ -4,7 +4,8 @@ What is running, who wrote what, and what is still open. Everything in here was
 checked against the live systems rather than remembered; where a thing is
 broken it says so, and where something is a judgement call it says who made it.
 
-Last verified: 2026-11-19.
+Last verified: 2026-11-19, except the branch state and the CI test counts,
+re-checked against both remotes on 2026-12-10.
 
 For **how the pieces fit together** rather than what state they are in, read
 [ARCHITECTURE.md](ARCHITECTURE.md) alongside this: it maps the blocks, follows
@@ -36,7 +37,7 @@ mazimeal/platform              the original starting point. Not maintained.
 started and is where to look if a piece of history seems to be missing, but
 nothing deploys from it.
 
-Three pieces of work never made the crossing, and they are worth a decision
+Four pieces of work never made the crossing, and they are worth a decision
 rather than a shrug — this was checked commit by commit, not assumed:
 
 | On `mazimeal/platform` | What it is |
@@ -44,6 +45,7 @@ rather than a shrug — this was checked commit by commit, not assumed:
 | `dev` → PR #11, merged 2026-11-11 | ~4,000 lines of the recommendation and data work: `recommender/db/{93_functions,96_member_logs,98_home,98_member,98_fills}.sql`, migrations 007–011, `schema/seed/recipe_content.sql` (1,513 lines), `schema/seed/recipe_fills.sql`, two generator scripts, and the "live home page" frontend changes |
 | `recipes-results-v2`, unmerged | 1,452 lines: recommender v2, `98_targets.sql`, migrations 012–014, a rules→SQL loader, and a new Results screen. Its `features/recipes/RecipesPage.jsx` is a different file with the same path as the one on `Mazimeal_CMU`, so this one genuinely collides |
 | `user_module_sign_out`, unmerged | "Add real sign out", two files |
+| `dev` → PR #15, merged 2026-11-19 | 195 lines: real sign out, household member relationships, a duplicate-link fix and a real captcha. It landed the same day this file was last verified, which is why it is not in the list above. Checked against `main` rather than assumed: **sign out is already here** by another route (`authStore.js` has its own `signOut`), but the captcha dependency, `recommender/db/migrations/007_household_relationship.sql` and the `SynergiaLightApp.jsx` changes are not |
 
 **PR #11 is the one that matters.** It is not that `Mazimeal_CMU` has no
 recommender functions — it has `fn_home`, `fn_recipe_nutrition` and
@@ -60,6 +62,23 @@ against 11 removed here).
 Whether to port it belongs to the recommendation workstream, not to whoever
 reads this first. But nobody should install `recommender/db/` from
 `Mazimeal_CMU` without knowing that a newer version of those files exists.
+
+### Two of `Mazimeal_CMU`'s own branches also hold work `main` does not
+
+`main` is the branch to read — these documents describe it, both hosts build
+from it, and there is no `dev` on this repository. That is only safe to say out
+loud if what the other branches still hold is written down. Three of the five
+(`evaluation`, `front-backend`, `feature/ai-pipeline-remote-rules`) are fully
+contained in `main`. Two are not:
+
+| Branch | Not on `main` |
+|---|---|
+| `AI-optimizer`, 7 commits (2026-11-12) | The pipeline itself **is** on `main`, moved from `pipeline/`-shaped files on this branch into the `pipeline/` package. What did not come with it are six scripts: `run_pipeline.py`, `run_bio_stage.py`, `run_chef_stage.py`, `build_seed_facts.py`, `build_review_sheet.py` and `build_run_log.py` — the stage runners, the nutritionist answer-sheet builders and the run-log builder. Their **output** is here (`pipeline/seed_facts/*.json`, and the report in `evaluation/`); the instruments that produced it are not, so reproducing the evaluation means going back to this branch |
+| `database-engineering`, 1 commit (2026-11-05) | A `data_engineering/` directory (a `manage.py`, a Postgres test suite, and a small viewer), `tests/test_data_readers.py`, and **`schema/migrations/005_data_readiness.sql` — which collides**: `main`'s 005 is `005_one_account.sql`. It also rewrites `scripts/detect_rules.py` and `scripts/recipe_facts.py`, both of which `api/` imports in-process, so this is not a merge anyone should do without reading those two diffs |
+
+Neither is a decision for whoever reads this first. Both belong to the
+workstream that wrote them. What matters here is that "read `main`" does not
+mean "nothing else was written".
 
 ---
 
