@@ -97,7 +97,9 @@ garlic crushed before the heat, the lemon juice added and worked into a step.
 It is produced by `pipeline/`, which calls a hosted model, and it is a
 **proposal** until a reviewer approves it — the pipeline has no human stage and
 its governance checks accounting and that quoted text is real, not whether a
-technique is adequate.
+technique is adequate. For how that pipeline works and which file does what,
+read [ARCHITECTURE.md](ARCHITECTURE.md#path-b--the-ai-optimizer); this section
+is the HTTP surface over it.
 
 Two recipes are kept apart on every row. `recipe` is what the model proposed
 and is never edited; `applied` is what a person approved, rebuilt server-side

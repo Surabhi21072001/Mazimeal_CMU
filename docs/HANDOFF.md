@@ -6,6 +6,10 @@ broken it says so, and where something is a judgement call it says who made it.
 
 Last verified: 2026-11-19.
 
+For **how the pieces fit together** rather than what state they are in, read
+[ARCHITECTURE.md](ARCHITECTURE.md) alongside this: it maps the blocks, follows
+a request through them, and takes the AI optimizer apart file by file.
+
 ---
 
 ## Where it runs
@@ -102,6 +106,8 @@ Four workstreams, and the split still shows in the directory layout.
 | `web/` | front-and-back-end work | The screens. `src/features/synergia-light/` is the inherited app shell (6,900 lines) and still owns sign-up; everything under `src/features/{cook,recipes,recommend,review,admin}/` is newer |
 | `api/` | front-and-back-end work | The backend, the review records, the generated text and its guards |
 | `scripts/` | rules work + data work | The rules engine (`recipe_facts`, `detect_rules`, `evaluate_rules`, `engine_rules`, `evaluation_context`) **and** the one-off data pipeline that built the seed data (`import_foodcom`, `match_usda`, `ingredient_grams`, `fill_ingredient_nutrition`, `tag_ingredients`, …). Both live here; the first group is imported by `api/`, the second is run by hand and documented in [schema/seed/README.md](../schema/seed/README.md) |
+| `pipeline/` | AI optimizer work | The rewrite pipeline: two selectors and a Chef on gpt-oss-120b, each held to pure-Python governance rules. Its own package with its own `requirements.txt`, because dspy needs a newer pydantic than `api/` pins. Reached only through `api/app/enhancement_runs.py`, and absent or keyless is a supported state |
+| `evaluation/` | AI optimizer work | One report scoring the pipeline's rule selection against the engine's on 20 recipes against a nutritionist's key |
 | `schema/` | data work + others | DDL in load order, then `migrations/` in number order, then `seed/` |
 | `recommender/` | recommendation work | A separate database schema with its own installer and scoring. **Never installed into the live project** — see below |
 | `tests/` | rules work + front-and-back-end work | pytest |
@@ -172,6 +178,10 @@ Migration numbers must stay contiguous and unique; `tests/test_tag_data.py`
 fails otherwise. It already caught two branches both claiming `013`.
 
 ### The rewrite pipeline needs a model key, and works without one
+
+(How it actually works, stage by stage and file by file, is in
+[ARCHITECTURE.md](ARCHITECTURE.md#path-b--the-ai-optimizer). This is what state
+it is in.)
 
 `pipeline/` calls a hosted model (gpt-oss-120b on Groq) to rewrite a recipe
 with the bioavailability and synergy rules. It is the one thing in the system
@@ -272,8 +282,8 @@ reviewer list; test-account passwords are deliberately not in the repository.
 | Job | What it does |
 |---|---|
 | `secrets` | Fails if `.env` is tracked or a password-shaped string is committed |
-| `web build` | `npm ci && npm test && npm run build` on Node 22. `npm test` is `node --test`, no framework installed — 20 tests over `web/src/features/cook/adjustedSteps.js`, the rules that place a rewrite onto the recipe a cook reads |
-| `python tests` | `pytest tests -q` — 519 pass, 171 skip, no database needed |
+| `web build` | `npm ci && npm test && npm run build` on Node 22. `npm test` is `node --test`, no framework installed — 40 tests over `web/src/features/cook/adjustedSteps.js` (the rules that place a rewrite onto the recipe a cook reads) and `ruleStatus.js` (the words each rule verdict gets on screen) |
+| `python tests` | `pytest tests -q` — 735 pass, 233 skip, no database needed |
 | `schema loads` | Loads every `schema/[0-9][0-9]_*.sql` into a clean Postgres 16 and runs `99_validate.sql` |
 
 The `schema` job does not load `schema/migrations/*.sql`. Worth adding: the

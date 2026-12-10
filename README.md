@@ -6,6 +6,11 @@ research. The product's job is to match the rules to the recipe in front of a
 cook — "crush the garlic and let it rest before it meets heat" — and to show
 only the ones a human reviewer has approved.
 
+Two things do that matching. A deterministic **rules engine** says which rules
+fire on a recipe and with what verdict. An **AI optimizer** goes further and
+rewrites the recipe so the rules are carried out in its own steps; what it
+produces is a proposal until a reviewer approves it change by change.
+
 Everything in the database today is test data. See
 [docs/HANDOFF.md](docs/HANDOFF.md) for what is deployed, who owns what, and
 what is still open.
@@ -14,20 +19,31 @@ what is still open.
 
 ```
 web/           React + Vite client. Hash-routed, no router dependency.
-api/           FastAPI backend. Serves the screens and mounts the rules engine.
+api/           FastAPI backend. Serves the screens, mounts the rules engine,
+               and owns the button that starts an AI rewrite.
 scripts/       The rules engine and the data pipeline. Imported by api/, not
                called over HTTP.
+pipeline/      The AI optimizer: rewrites a recipe so the bioavailability and
+               synergy rules are carried out in its steps. Its own package and
+               its own environment; reached only through api/.
 schema/        PostgreSQL DDL (numbered in load order) + migrations/ + seed/
 recommender/   The recommendation database: its own schema, functions and
                scoring. The frontend calls its functions through Supabase RPC.
-tests/         pytest. 519 pass without a database; the rest skip.
-docs/          How the data was built, how to deploy, who can sign in
+evaluation/    One report: the AI optimizer's rule picks against the engine's,
+               scored on 20 recipes with a nutritionist's answer key.
+tests/         pytest. 735 pass without a database; the rest skip.
+docs/          How the pieces fit, how the data was built, how to deploy
 ```
+
+**[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map**: what each block
+owns, how a request travels through them, and — at length, because it spans the
+most files — how the AI optimizer works and where every piece of it lives.
 
 Four workstreams wrote this repository and the split still shows:
 `web/` and `api/` are the front-and-back-end work, `scripts/` and `schema/` are
-shared with the rules and data work, and `recommender/` belongs to the
-recommendation work. [docs/HANDOFF.md](docs/HANDOFF.md) has the ownership map.
+shared with the rules and data work, `pipeline/` and `evaluation/` are the AI
+optimizer work, and `recommender/` belongs to the recommendation work.
+[docs/HANDOFF.md](docs/HANDOFF.md) has the ownership map.
 
 ## Run it
 
@@ -69,7 +85,7 @@ api/.venv/bin/pip install -r requirements-dev.txt
 api/.venv/bin/python -m pytest tests -q
 ```
 
-519 pass, 171 skip. The skips are the tests that need Postgres; they run only
+735 pass, 233 skip. The skips are the tests that need Postgres; they run only
 when `MAZIMEAL_TEST_DSN` points at a **local** database, and `tests/dbguard.py`
 refuses anything else so a test run cannot truncate the shared one.
 
@@ -86,7 +102,7 @@ refuses anything else so a test run cannot truncate the shared one.
 | `#/admin` | The rules table, the code vocabulary, and the queue that changes them |
 | `#/classic` | The original team's app shell, which still owns signing up |
 
-Every screen above carries the same bar at the top — the five screens, the
+Every screen above carries the same bar at the top — the six screens, the
 source badge, and the account button — so none of them is a dead end and none
 has to be reached by typing its hash. `#/classic` is the exception: it has its
 own navigation, so it gets one link back instead of the bar.
@@ -148,6 +164,12 @@ today's consumed totals and the recommendation scores are invented.
 
 ## How the generated text works
 
+This is the **tip beside the recipe**, not the AI optimizer's rewrite of the
+recipe itself — two different paths that are easy to confuse. The rewrite is
+[pipeline/](pipeline/README.md) and runs only when a reviewer presses a button;
+this is the sentence a cook reads under a rule, and in production no model
+writes it at all.
+
 Suggestions are not written while someone waits. They are generated offline,
 reviewed, and then served as data:
 
@@ -169,14 +191,22 @@ from an absence of reviewers.
 
 ## Where to read next
 
-**Read first:** [docs/HANDOFF.md](docs/HANDOFF.md) — what is deployed where,
-who wrote what, what is broken, and what to do in the first week.
+**Read these two first, in this order:**
 
-Then whichever of these matches the job:
+1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the five blocks, the two
+   paths a request takes through them, and the AI optimizer file by file: its
+   three model stages, the governance rules that hold them, the endpoints that
+   drive it, and the screens that review its output.
+2. [docs/HANDOFF.md](docs/HANDOFF.md) — what is deployed where, who wrote what,
+   what is broken, and what to do in the first week.
+
+Then whichever of these matches the job — [docs/](docs/README.md) indexes all
+of them:
 
 | Document | What it answers |
 |---|---|
 | [docs/API.md](docs/API.md) | **Every endpoint**, its input, its output, what an account is needed for, and the payload shapes. The only endpoint document |
+| [pipeline/README.md](pipeline/README.md) | The AI optimizer as its own package: its stages, its files, and running it from a terminal |
 | [docs/DATA.md](docs/DATA.md) | Reaching the database, changing data safely, and where the highest-value data work is |
 | [api/README.md](api/README.md) | Running the backend, its environment switches, and how the suggestion text is written and reviewed |
 | [docs/deploy.md](docs/deploy.md) | Deploying the screens and the API, and the two settings that cost half a day each |
@@ -198,6 +228,7 @@ area, not for the API or the screens:
 |---|---|
 | [docs/phase2_business_rules.md](docs/phase2_business_rules.md), [phase2_recipe_facts.md](docs/phase2_recipe_facts.md), [phase2_user_nutrition.md](docs/phase2_user_nutrition.md) | The rules work: the rule tables, the code vocabulary, and the `RecipeFacts` snapshot the engine evaluates |
 | [recommender/README.md](recommender/README.md), [recommender/db/README.md](recommender/db/README.md) | The recommendation work: scoring, and its own database schema |
+| [evaluation/Evaluation report.md](evaluation/Evaluation%20report.md) | The AI optimizer work: its rule picks scored against the engine's on 20 recipes, with the paired t-test and why it does not reach significance |
 | [schema/seed/README.md](schema/seed/README.md) | Where the 400 recipes and the USDA nutrition came from |
 | [docs/Testing_Plan.md](docs/Testing_Plan.md) | A QA plan, proposed and **never executed**. Owners and test cases are in it; several of its open questions have since been answered elsewhere |
 
